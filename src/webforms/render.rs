@@ -493,8 +493,8 @@ pub fn render(vm: &mut Vm, c: &Value, w: &Value) -> R<()> {
             let owner = c.f("$$tc");
             let ty = vm.type_name(&owner);
             let m = c.gs("MethodName");
-            let i = vm.resolve_virtual(&ty, &m, 1, None).ok_or(format!("Substitution method '{}' was not found", m))?;
-            let r = vm.exec_method_def(i, vec![Value::obj(ObjData::HttpContextMarker)])?.unwrap_or(Value::Null);
+            let (asm_id, i) = vm.resolve_virtual(&ty, &m, 1, None).ok_or(format!("Substitution method '{}' was not found", m))?;
+            let r = vm.exec_method_def(asm_id, i, vec![Value::obj(ObjData::HttpContextMarker)])?.unwrap_or(Value::Null);
             raw(w, &r.to_display_string());
         }
         s if s.starts_with("Html") && c.is_a("System.Web.UI.HtmlControls.HtmlControl") => html(vm, c, s, w)?,

@@ -37,10 +37,10 @@ pub fn convert_text(vm: &mut Vm, s: &str, ty: &str, name: &str) -> R<Value> {
 pub fn set_text(vm: &mut Vm, c: &Value, name: &str, text: &str) -> R<()> {
     let ty = vm.type_name(c);
     if vm.is_user_type(&ty) {
-        if let Some((n, m)) = user_setter(vm, &ty, name) {
-            let pt = vm.asm.method_defs[m].sig.param_types[0].clone();
+        if let Some((n, asm_id, m)) = user_setter(vm, &ty, name) {
+            let pt = vm.assemblies[asm_id].method_defs[m].sig.param_types[0].clone();
             let v = convert_text(vm, text, &pt, &n)?;
-            vm.exec_method_def(m, vec![c.clone(), v])?;
+            vm.exec_method_def(asm_id, m, vec![c.clone(), v])?;
             return Ok(());
         }
     }
@@ -63,11 +63,14 @@ pub fn set_text(vm: &mut Vm, c: &Value, name: &str, text: &str) -> R<()> {
     Ok(())
 }
 
-fn user_setter(vm: &Vm, ty: &str, name: &str) -> Option<(String, usize)> {
+fn user_setter(vm: &Vm, ty: &str, name: &str) -> Option<(String, usize, usize)> {
     let mut cur = ty.to_string();
     while vm.is_user_type(&cur) {
-        if let Some(p) = vm.asm.properties.iter().find(|p| p.0 == cur && p.1.eq_ignore_ascii_case(name)) {
-            return vm.asm.find_method(&cur, &format!("set_{}", p.1)).map(|m| (p.1.clone(), m));
+        if let Some(&asm_id) = vm.type_to_asm.get(&cur) {
+            let asm = &vm.assemblies[asm_id];
+            if let Some(p) = asm.properties.iter().find(|p| p.0 == cur && p.1.eq_ignore_ascii_case(name)) {
+                return asm.find_method(&cur, &format!("set_{}", p.1)).map(|m| (p.1.clone(), asm_id, m));
+            }
         }
         cur = vm.base_of(&cur)?;
     }
@@ -95,8 +98,8 @@ pub fn parse_style(style: &Value, text: &str) {
 /// Assigns the result of a data-binding expression.
 pub fn set_value(vm: &mut Vm, c: &Value, name: &str, v: Value) -> R<()> {
     let ty = vm.type_name(c);
-    if let Some((n, m)) = vm.is_user_type(&ty).then(|| user_setter(vm, &ty, name)).flatten() {
-        let pt = vm.asm.method_defs[m].sig.param_types[0].clone();
+    if let Some((n, asm_id, m)) = vm.is_user_type(&ty).then(|| user_setter(vm, &ty, name)).flatten() {
+        let pt = vm.assemblies[asm_id].method_defs[m].sig.param_types[0].clone();
         let v = if pt == "System.String" { Value::Str(vm.to_s(&v)?) } else { vm.convert(&v, &pt)? };
         return vm.call_method(c, &format!("set_{}", n), vec![v]).map(|_| ());
     }

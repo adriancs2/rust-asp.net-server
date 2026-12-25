@@ -33,8 +33,11 @@ pub fn dispatch_external(
                 || c == "System.Text.RegularExpressions.MatchEvaluator" =>
         {
             let target = args.get(1).cloned().unwrap_or(Value::Null);
-            let method_token = args.get(2).map(|v| v.as_i32() as u32).unwrap_or(0);
+            let packed = args.get(2).map(|v| v.as_i64() as u64).unwrap_or(0);
+            let asm_id = (packed >> 32) as usize;
+            let method_token = (packed & 0xFFFF_FFFF) as u32;
             Ok(Some(Value::obj(ObjData::Delegate {
+                asm_id,
                 method_token,
                 target: Box::new(target),
             })))
@@ -207,8 +210,17 @@ pub fn dispatch_external(
             Ok(Some(Value::Str(s)))
         }
         ("System.Type", "GetTypeFromHandle") => {
-            let tok = args.first().map(|v| v.as_i32() as u32).unwrap_or(0);
-            let name = vm.asm.resolve_type_token(tok);
+            let packed = args.first().map(|v| v.as_i64() as u64).unwrap_or(0);
+            let asm_id = (packed >> 32) as usize;
+            let tok = (packed & 0xFFFF_FFFF) as u32;
+            let (name, dep) = vm
+                .assemblies
+                .get(asm_id)
+                .map(|a| a.resolve_type_token_with_asm(tok))
+                .unwrap_or_default();
+            if !dep.is_empty() {
+                let _ = vm.ensure_assembly(&dep);
+            }
             Ok(Some(Value::Str(name)))
         }
         ("System.Type", "op_Equality") => {
@@ -224,16 +236,19 @@ pub fn dispatch_external(
         ("System.Type", "GetFields") => {
             let tname = args.first().map(|v| v.to_display_string()).unwrap_or_default();
             let mut items = Vec::new();
-            if let Some(&ti) = vm.asm.type_by_name.get(&tname) {
-                let td = &vm.asm.type_defs[ti];
-                for f in td.field_list..td.field_end {
-                    if let Some(fd) = vm.asm.field_defs.get(f - 1) {
-                        // Skip compiler-generated backing fields when reflecting public fields
-                        if !fd.name.starts_with('<') {
-                            items.push(Value::obj(ObjData::Tuple(vec![
-                                Value::Str(tname.clone()),
-                                Value::Str(fd.name.clone()),
-                            ])));
+            if let Some(&asm_id) = vm.type_to_asm.get(&tname) {
+                let asm = &vm.assemblies[asm_id];
+                if let Some(&ti) = asm.type_by_name.get(&tname) {
+                    let td = &asm.type_defs[ti];
+                    for f in td.field_list..td.field_end {
+                        if let Some(fd) = asm.field_defs.get(f - 1) {
+                            // Skip compiler-generated backing fields when reflecting public fields
+                            if !fd.name.starts_with('<') {
+                                items.push(Value::obj(ObjData::Tuple(vec![
+                                    Value::Str(tname.clone()),
+                                    Value::Str(fd.name.clone()),
+                                ])));
+                            }
                         }
                     }
                 }
@@ -243,16 +258,19 @@ pub fn dispatch_external(
         ("System.Type", "GetProperties") => {
             let tname = args.first().map(|v| v.to_display_string()).unwrap_or_default();
             let mut items = Vec::new();
-            if let Some(&ti) = vm.asm.type_by_name.get(&tname) {
-                let td = &vm.asm.type_defs[ti];
-                for f in td.field_list..td.field_end {
-                    if let Some(fd) = vm.asm.field_defs.get(f - 1) {
-                        if let Some(prop) = fd.name.strip_prefix('<').and_then(|s| s.strip_suffix(">k__BackingField")) {
-                            items.push(Value::obj(ObjData::Tuple(vec![
-                                Value::Str(tname.clone()),
-                                Value::Str(prop.to_string()),
-                                Value::Str(fd.name.clone()),
-                            ])));
+            if let Some(&asm_id) = vm.type_to_asm.get(&tname) {
+                let asm = &vm.assemblies[asm_id];
+                if let Some(&ti) = asm.type_by_name.get(&tname) {
+                    let td = &asm.type_defs[ti];
+                    for f in td.field_list..td.field_end {
+                        if let Some(fd) = asm.field_defs.get(f - 1) {
+                            if let Some(prop) = fd.name.strip_prefix('<').and_then(|s| s.strip_suffix(">k__BackingField")) {
+                                items.push(Value::obj(ObjData::Tuple(vec![
+                                    Value::Str(tname.clone()),
+                                    Value::Str(prop.to_string()),
+                                    Value::Str(fd.name.clone()),
+                                ])));
+                            }
                         }
                     }
                 }
@@ -309,8 +327,8 @@ pub fn dispatch_external(
                 type_name: tname.clone(),
                 fields: HashMap::new(),
             });
-            if let Some(m_idx) = vm.asm.find_method(&tname, ".ctor") {
-                let _ = vm.exec_method_def(m_idx, vec![obj.clone()]);
+            if let Some((asm_id, m_idx)) = vm.find_method(&tname, ".ctor") {
+                let _ = vm.exec_method_def(asm_id, m_idx, vec![obj.clone()]);
             }
             Ok(Some(obj))
         }
@@ -1165,8 +1183,10 @@ pub fn dispatch_external(
         }
         ("System.Comparison`1", ".ctor") => {
             let target = args.get(1).cloned().unwrap_or(Value::Null);
-            let method_token = args.get(2).map(|v| v.as_i32() as u32).unwrap_or(0);
-            Ok(Some(Value::obj(ObjData::Delegate { method_token, target: Box::new(target) })))
+            let packed = args.get(2).map(|v| v.as_i64() as u64).unwrap_or(0);
+            let asm_id = (packed >> 32) as usize;
+            let method_token = (packed & 0xFFFF_FFFF) as u32;
+            Ok(Some(Value::obj(ObjData::Delegate { asm_id, method_token, target: Box::new(target) })))
         }
         ("System.IO.Path", "GetExtension") => {
             let s = args[0].to_display_string();

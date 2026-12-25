@@ -65,6 +65,9 @@ fn main() {
     }
 
     let vm = Arc::new(Mutex::new(Vm::new(Arc::clone(&asm), app_root.clone())));
+    if let Some(parent) = dll_path.parent() {
+        vm.lock().unwrap().add_probe_dir(parent.to_path_buf());
+    }
 
     if classic {
         vm.lock().unwrap().strict = true;
@@ -236,12 +239,12 @@ fn run_jit_demo(vm: &Arc<Mutex<Vm>>, compiled: &[Arc<crate::jit::CompiledMethod>
 
         // Correctness check
         guard.jit_enabled = false;
-        let interp_eq = guard.exec_method_def(m_idx, vec![s1.clone(), s2.clone()]).unwrap().unwrap().as_bool();
-        let interp_neq = guard.exec_method_def(m_idx, vec![s1.clone(), s3.clone()]).unwrap().unwrap().as_bool();
+        let interp_eq = guard.exec_method_def(0, m_idx, vec![s1.clone(), s2.clone()]).unwrap().unwrap().as_bool();
+        let interp_neq = guard.exec_method_def(0, m_idx, vec![s1.clone(), s3.clone()]).unwrap().unwrap().as_bool();
 
         guard.jit_enabled = true;
-        let jit_eq = guard.exec_method_def(m_idx, vec![s1.clone(), s2.clone()]).unwrap().unwrap().as_bool();
-        let jit_neq = guard.exec_method_def(m_idx, vec![s1.clone(), s3.clone()]).unwrap().unwrap().as_bool();
+        let jit_eq = guard.exec_method_def(0, m_idx, vec![s1.clone(), s2.clone()]).unwrap().unwrap().as_bool();
+        let jit_neq = guard.exec_method_def(0, m_idx, vec![s1.clone(), s3.clone()]).unwrap().unwrap().as_bool();
         println!(
             "\nCorrectness: Interp(eq={}, neq={}) == JIT(eq={}, neq={})",
             interp_eq, interp_neq, jit_eq, jit_neq
@@ -256,14 +259,14 @@ fn run_jit_demo(vm: &Arc<Mutex<Vm>>, compiled: &[Arc<crate::jit::CompiledMethod>
         guard.jit_enabled = false;
         let t0 = std::time::Instant::now();
         for _ in 0..iters {
-            let _ = guard.exec_method_def(m_idx, vec![s1.clone(), s2.clone()]);
+            let _ = guard.exec_method_def(0, m_idx, vec![s1.clone(), s2.clone()]);
         }
         let interp_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
         guard.jit_enabled = true;
         let t1 = std::time::Instant::now();
         for _ in 0..iters {
-            let _ = guard.exec_method_def(m_idx, vec![s1.clone(), s2.clone()]);
+            let _ = guard.exec_method_def(0, m_idx, vec![s1.clone(), s2.clone()]);
         }
         let jit_ms = t1.elapsed().as_secs_f64() * 1000.0;
 

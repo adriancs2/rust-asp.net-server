@@ -67,7 +67,7 @@ fn find_user(vm: &mut Vm, name: &str) -> R<Value> {
     let ty = vm.type_name(&p);
     let sig = ["System.String".to_string(), "System.Boolean".to_string()];
     match vm.resolve_virtual(&ty, "GetUser", 2, Some(&sig)) {
-        Some(m) => Ok(vm.exec_method_def(m, vec![p, Value::str(name), Value::Bool(false)])?.unwrap_or(Value::Null)),
+        Some((asm_id, m)) => Ok(vm.exec_method_def(asm_id, m, vec![p, Value::str(name), Value::Bool(false)])?.unwrap_or(Value::Null)),
         None => Ok(Value::Null),
     }
 }

@@ -47,6 +47,7 @@
       <siteMapNode url="~/Framework/Lifecycle.aspx" title="Page lifecycle" description="The order of page and control events." />
       <siteMapNode url="~/Framework/Expressions.aspx" title="Inline expressions" description="Code blocks, encoded output, data binding and expression builders." />
       <siteMapNode url="~/Framework/Runtime.aspx" title="Runtime services" description="Request, Response, Server, configuration and base class library calls." />
+      <siteMapNode url="~/Framework/Dependencies.aspx" title="Dynamic dependencies" description="Dynamic on-demand loading of external C# .NET Framework DLLs (SampleDependency1 and SampleDependency2)." />
     </siteMapNode>
   </siteMapNode>
 </siteMap>

@@ -50,7 +50,7 @@ pub fn application_event(vm: &mut Vm, name: &str) -> R<()> {
     }
     let ty = vm.type_name(&global);
     match vm.resolve_virtual(&ty, name, 2, None) {
-        Some(m) => vm.exec_method_def(m, vec![global.clone(), global, event_args()]).map(|_| ()),
+        Some((asm_id, m)) => vm.exec_method_def(asm_id, m, vec![global.clone(), global, event_args()]).map(|_| ()),
         None => Ok(()),
     }
 }

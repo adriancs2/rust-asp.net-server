@@ -98,16 +98,20 @@ impl Vm {
                 return self.iterate(&e);
             }
             let mut out = Vec::new();
-            let current = (0..self.asm.method_defs.len())
-                .find(|&i| {
-                    let m = &self.asm.method_defs[i];
-                    m.owner_type == ety && m.name.ends_with(".get_Current") && m.name.contains('<') || m.owner_type == ety && m.name == "get_Current"
-                });
+            let current = self.type_to_asm.get(&ety).copied().and_then(|asm_id| {
+                let asm = &self.assemblies[asm_id];
+                (0..asm.method_defs.len())
+                    .find(|&i| {
+                        let m = &asm.method_defs[i];
+                        m.owner_type == ety && m.name.ends_with(".get_Current") && m.name.contains('<') || m.owner_type == ety && m.name == "get_Current"
+                    })
+                    .map(|m| (asm_id, m))
+            });
             while self.call_method(&e, "MoveNext", vec![])?.as_bool() {
                 let item = match current {
-                    Some(m) => {
-                        let ret = self.asm.method_defs[m].sig.ret_type.clone();
-                        let v = self.exec_method_def(m, vec![e.clone()])?.unwrap_or(Value::Null);
+                    Some((asm_id, m)) => {
+                        let ret = self.assemblies[asm_id].method_defs[m].sig.ret_type.clone();
+                        let v = self.exec_method_def(asm_id, m, vec![e.clone()])?.unwrap_or(Value::Null);
                         self.coerce(v, &ret)
                     }
                     None => self.call_method(&e, "get_Current", vec![])?,
@@ -131,9 +135,9 @@ impl Vm {
 
     fn arity(&self, f: &Value) -> usize {
         if let Value::Obj(o) = f {
-            if let ObjData::Delegate { method_token, target } = &*o.lock().unwrap() {
+            if let ObjData::Delegate { asm_id, method_token, target } = &*o.lock().unwrap() {
                 if method_token >> 24 == 6 {
-                    let m = &self.asm.method_defs[(method_token & 0xFF_FFFF) as usize - 1];
+                    let m = &self.assemblies[*asm_id].method_defs[(method_token & 0xFF_FFFF) as usize - 1];
                     let closed = !m.sig.has_this && !target.is_null();
                     return m.sig.param_count - closed as usize;
                 }
@@ -158,12 +162,15 @@ impl Vm {
         let mut out = Vec::new();
         let mut cur = ty.to_string();
         while self.is_user_type(&cur) {
-            for (owner, name) in &self.asm.properties {
-                if owner == &cur {
-                    if let Some(m) = self.asm.find_method(&cur, &format!("get_{}", name)) {
-                        let md = &self.asm.method_defs[m];
-                        if md.flags & 7 == 6 && md.flags & 0x10 == 0 && md.sig.param_count == 0 {
-                            out.push((name.clone(), md.sig.ret_type.clone()));
+            if let Some(&asm_id) = self.type_to_asm.get(&cur) {
+                let asm = &self.assemblies[asm_id];
+                for (owner, name) in &asm.properties {
+                    if owner == &cur {
+                        if let Some(m) = asm.find_method(&cur, &format!("get_{}", name)) {
+                            let md = &asm.method_defs[m];
+                            if md.flags & 7 == 6 && md.flags & 0x10 == 0 && md.sig.param_count == 0 {
+                                out.push((name.clone(), md.sig.ret_type.clone()));
+                            }
                         }
                     }
                 }
@@ -398,7 +405,7 @@ pub fn dispatch(vm: &mut Vm, class: &str, name: &str, args: &[Value]) -> Option<
             };
             let same = |x: &Value, y: &Value| match (x, y) {
                 (Value::Obj(p), Value::Obj(q)) => Arc::ptr_eq(p, q) || {
-                    let key = |o: &Arc<std::sync::Mutex<ObjData>>| match &*o.lock().unwrap() { ObjData::Delegate { method_token, target } => Some((*method_token, match &**target { Value::Obj(t) => Arc::as_ptr(t) as usize, _ => 0 })), _ => None };
+                    let key = |o: &Arc<std::sync::Mutex<ObjData>>| match &*o.lock().unwrap() { ObjData::Delegate { asm_id, method_token, target } => Some((*asm_id, *method_token, match &**target { Value::Obj(t) => Arc::as_ptr(t) as usize, _ => 0 })), _ => None };
                     key(p) == key(q)
                 },
                 _ => false,
@@ -435,10 +442,14 @@ pub fn dispatch(vm: &mut Vm, class: &str, name: &str, args: &[Value]) -> Option<
             }
         }
         "System.Runtime.CompilerServices.RuntimeHelpers" if name == "InitializeArray" => {
-            let off = *vm.asm.field_data.get(&((a(1).as_i32() as usize & 0xFF_FFFF) - 1))?;
+            let packed = a(1).as_i64() as u64;
+            let asm_id = (packed >> 32) as usize;
+            let tok = (packed & 0xFF_FFFF) as usize;
+            let asm = vm.assemblies.get(asm_id)?;
+            let off = *asm.field_data.get(&(tok.checked_sub(1)?))?;
             if let Value::Obj(o) = &args[0] {
                 if let ObjData::Array { elem_type, items } = &mut *o.lock().unwrap() {
-                    let d = &vm.asm.data[off..];
+                    let d = &asm.data[off..];
                     let read = |i: usize, n: usize| -> [u8; 8] { let mut b = [0u8; 8]; b[..n].copy_from_slice(&d[i * n..i * n + n]); b };
                     for (i, it) in items.iter_mut().enumerate() {
                         *it = match elem_type.split('|').next().unwrap() {

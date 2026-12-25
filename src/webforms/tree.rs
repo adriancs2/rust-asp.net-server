@@ -236,10 +236,10 @@ pub fn clear_children(c: &Value) {
 pub fn hook(vm: &mut Vm, c: &Value, name: &str, args: Vec<Value>) -> R<Value> {
     let ty = vm.type_name(c);
     if vm.is_user_type(&ty) {
-        if let Some(m) = vm.resolve_virtual(&ty, name, args.len(), None) {
+        if let Some((asm_id, m)) = vm.resolve_virtual(&ty, name, args.len(), None) {
             let mut all = vec![c.clone()];
             all.extend(args);
-            return Ok(vm.exec_method_def(m, all)?.unwrap_or(Value::Null));
+            return Ok(vm.exec_method_def(asm_id, m, all)?.unwrap_or(Value::Null));
         }
     }
     super::base_method(vm, c, name, &args)
@@ -278,8 +278,8 @@ pub fn bubble(vm: &mut Vm, c: &Value, e: Value) -> R<()> {
 
 pub fn handler(vm: &mut Vm, owner: &Value, method: &str) -> Option<Value> {
     let ty = vm.type_name(owner);
-    let m = vm.resolve_virtual(&ty, method, 2, None)?;
-    Some(Value::obj(ObjData::Delegate { method_token: 0x0600_0000 | (m as u32 + 1), target: Box::new(owner.clone()) }))
+    let (asm_id, m) = vm.resolve_virtual(&ty, method, 2, None)?;
+    Some(Value::obj(ObjData::Delegate { asm_id, method_token: 0x0600_0000 | (m as u32 + 1), target: Box::new(owner.clone()) }))
 }
 
 // ---- Lifecycle recursion ----
@@ -636,7 +636,14 @@ fn apply_attributes(vm: &mut Vm, c: &Value, tag: &Tag, owner: &Value) -> R<()> {
         if let Some(ev) = name.get(..2).filter(|p| p.eq_ignore_ascii_case("on")).map(|_| &name[2..]) {
             let ty = vm.type_name(c);
             let event = if let Some(e) = types::event(&c.ftype(), ev) { Some(e.0.clone()) } else { None };
-            let user = vm.is_user_type(&ty).then(|| vm.asm.method_defs.iter().find(|m| m.name.strip_prefix("add_").map(|n| n.eq_ignore_ascii_case(ev)).unwrap_or(false) && vm.is_type(&ty, &m.owner_type)).map(|m| m.name[4..].to_string())).flatten();
+            let user = vm.is_user_type(&ty).then(|| {
+                vm.assemblies.iter().find_map(|asm| {
+                    asm.method_defs
+                        .iter()
+                        .find(|m| m.name.strip_prefix("add_").map(|n| n.eq_ignore_ascii_case(ev)).unwrap_or(false) && vm.is_type(&ty, &m.owner_type))
+                        .map(|m| m.name[4..].to_string())
+                })
+            }).flatten();
             if event.is_some() || user.is_some() {
                 let Some(d) = handler(vm, owner, val) else {
                     return throw("System.Web.HttpCompileException", format!("'{}' does not contain a definition for '{}'", vm.type_name(owner), val));

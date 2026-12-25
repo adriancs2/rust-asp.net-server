@@ -17,15 +17,13 @@ pub struct TypeRef {
     pub resolution_scope: u32,
     pub name: String,
     pub namespace: String,
+    pub full_name: String,
+    pub assembly_name: String,
 }
 
 impl TypeRef {
     pub fn full_name(&self) -> String {
-        if self.namespace.is_empty() {
-            self.name.clone()
-        } else {
-            format!("{}.{}", self.namespace, self.name)
-        }
+        self.full_name.clone()
     }
 }
 
@@ -97,6 +95,7 @@ pub struct MethodDef {
 pub struct MemberRef {
     pub class_coded: u32,
     pub class_name: String,
+    pub class_assembly: String,
     pub class_args: Vec<String>, // generic arguments of the declaring type
     pub name: String,
     pub is_field: bool,
@@ -111,11 +110,13 @@ pub struct MethodSpec {
 
 #[derive(Debug, Clone)]
 pub struct Assembly {
+    pub name: String,
     pub data: Vec<u8>,
     pub sections: Vec<Section>,
     pub strings_heap: Vec<u8>,
     pub us_heap: Vec<u8>,
     pub blob_heap: Vec<u8>,
+    pub assembly_refs: Vec<String>,  // 0-based (row i+1)
     pub type_refs: Vec<TypeRef>,     // 0-based (row i+1)
     pub type_defs: Vec<TypeDef>,     // 0-based (row i+1)
     pub field_defs: Vec<FieldDef>,   // 0-based (row i+1)
@@ -123,6 +124,7 @@ pub struct Assembly {
     pub member_refs: Vec<Arc<MemberRef>>, // 0-based (row i+1)
     pub method_specs: Vec<MethodSpec>,
     pub type_specs: Vec<String>,
+    pub type_spec_assemblies: Vec<String>,
     pub type_spec_args: Vec<Vec<String>>,
     pub interfaces: HashMap<String, Vec<String>>,
     pub field_data: HashMap<usize, usize>, // 0-based field index -> file offset (FieldRVA)
@@ -508,6 +510,12 @@ impl Assembly {
         let sz_res_scope = coded_size(&[0x00, 0x1A, 0x23, 0x01], 2);
         let sz_type_or_mdef = coded_size(&[0x02, 0x06], 1);
 
+        let mut assembly_name = path
+            .as_ref()
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut assembly_refs = Vec::new();
         let mut type_refs = Vec::new();
         let mut type_defs = Vec::new();
         let mut raw_fields: Vec<(u32, String, usize)> = Vec::new();
@@ -542,10 +550,19 @@ impl Assembly {
                         let scope = read_idx(&data, &mut tpos, sz_res_scope);
                         let name_i = read_idx(&data, &mut tpos, str_idx_size) as usize;
                         let ns_i = read_idx(&data, &mut tpos, str_idx_size) as usize;
+                        let name = read_cstr(&strings_heap, name_i);
+                        let namespace = read_cstr(&strings_heap, ns_i);
+                        let full_name = if namespace.is_empty() {
+                            name.clone()
+                        } else {
+                            format!("{}.{}", namespace, name)
+                        };
                         type_refs.push(TypeRef {
                             resolution_scope: scope,
-                            name: read_cstr(&strings_heap, name_i),
-                            namespace: read_cstr(&strings_heap, ns_i),
+                            name,
+                            namespace,
+                            full_name,
+                            assembly_name: String::new(),
                         });
                     }
                 }
@@ -704,8 +721,29 @@ impl Assembly {
                         raw_rvas.push((rva, read_idx(&data, &mut tpos, tbl_idx_size(0x04)) as usize));
                     }
                 }
-                0x20 => tpos += n * (4 + 8 + 4 + blob_idx_size + str_idx_size * 2),  // Assembly
-                0x23 => tpos += n * (8 + 4 + blob_idx_size + str_idx_size * 2 + blob_idx_size), // AssemblyRef
+                0x20 => {
+                    // Assembly
+                    for i in 0..n {
+                        tpos += 4 + 8 + 4 + blob_idx_size;
+                        let name_i = read_idx(&data, &mut tpos, str_idx_size) as usize;
+                        tpos += str_idx_size; // culture
+                        if i == 0 {
+                            let n = read_cstr(&strings_heap, name_i);
+                            if !n.is_empty() {
+                                assembly_name = n;
+                            }
+                        }
+                    }
+                }
+                0x23 => {
+                    // AssemblyRef
+                    for _ in 0..n {
+                        tpos += 8 + 4 + blob_idx_size;
+                        let name_i = read_idx(&data, &mut tpos, str_idx_size) as usize;
+                        tpos += str_idx_size + blob_idx_size; // culture, hash
+                        assembly_refs.push(read_cstr(&strings_heap, name_i));
+                    }
+                }
                 0x26 => tpos += n * (4 + str_idx_size + blob_idx_size), // File
                 0x27 => tpos += n * (4 + 4 + str_idx_size * 2 + sz_impl), // ExportedType
                 0x28 => tpos += n * (4 + 4 + str_idx_size + sz_impl),   // ManifestResource
@@ -735,6 +773,38 @@ impl Assembly {
                 }
                 0x2C => tpos += n * (tbl_idx_size(0x2A) + sz_td_or_ref), // GenericParamConstraint
                 _ => return Err(format!("Unsupported metadata table 0x{:02X}", tid)),
+            }
+        }
+
+        // Resolve TypeRef assembly names and nested TypeRef full names
+        let orig_tr_names: Vec<String> = type_refs.iter().map(|t| t.full_name.clone()).collect();
+        for i in 0..type_refs.len() {
+            let mut chain = vec![type_refs[i].name.clone()];
+            let mut scope = type_refs[i].resolution_scope;
+            let mut hops = 0;
+            while (scope & 3) == 3 && hops < 16 {
+                let enc = (scope >> 2) as usize;
+                if enc == 0 || enc > type_refs.len() {
+                    break;
+                }
+                let enc_scope = type_refs[enc - 1].resolution_scope;
+                if (enc_scope & 3) == 3 {
+                    chain.push(type_refs[enc - 1].name.clone());
+                } else {
+                    chain.push(orig_tr_names[enc - 1].clone());
+                }
+                scope = enc_scope;
+                hops += 1;
+            }
+            if chain.len() > 1 {
+                chain.reverse();
+                type_refs[i].full_name = chain.join("+");
+            }
+            if (scope & 3) == 2 {
+                let row = (scope >> 2) as usize;
+                if let Some(aname) = assembly_refs.get(row.wrapping_sub(1)) {
+                    type_refs[i].assembly_name = aname.clone();
+                }
             }
         }
 
@@ -794,12 +864,25 @@ impl Assembly {
         };
 
         let mut type_specs = Vec::with_capacity(raw_type_specs.len());
+        let mut type_spec_assemblies = Vec::with_capacity(raw_type_specs.len());
         let mut type_spec_args = Vec::with_capacity(raw_type_specs.len());
         for blob in &raw_type_specs {
             let full = decode_type(blob, &mut 0, &decode_td_or_ref);
             let args = generic_args(&full);
             let name = strip_args(&full).to_string();
+            let spec_asm = if blob.first() == Some(&0x15) && blob.len() > 2 {
+                let mut p = 2;
+                let coded = read_compressed_uint(blob, &mut p) as u32;
+                if (coded & 3) == 1 {
+                    type_refs.get(((coded >> 2) as usize).wrapping_sub(1)).map(|t| t.assembly_name.clone()).unwrap_or_default()
+                } else {
+                    String::new()
+                }
+            } else {
+                String::new()
+            };
             type_specs.push(name);
+            type_spec_assemblies.push(spec_asm);
             type_spec_args.push(args);
         }
         // From here on, encoded type tokens may also refer to TypeSpecs.
@@ -901,20 +984,24 @@ impl Assembly {
             }
             let tag = class_c & 7;
             let row = (class_c >> 3) as usize;
-            let class_name = if row == 0 {
-                String::new()
+            let (class_name, class_assembly) = if row == 0 {
+                (String::new(), String::new())
             } else {
                 match tag {
-                    0 => type_defs.get(row - 1).map(|t| t.full_name.clone()).unwrap_or_default(),
-                    1 => type_refs.get(row - 1).map(|t| t.full_name()).unwrap_or_default(),
-                    4 => type_specs.get(row - 1).cloned().unwrap_or_default(),
-                    _ => String::new(),
+                    0 => (type_defs.get(row - 1).map(|t| t.full_name.clone()).unwrap_or_default(), String::new()),
+                    1 => type_refs.get(row - 1).map(|t| (t.full_name(), t.assembly_name.clone())).unwrap_or_default(),
+                    4 => (
+                        type_specs.get(row - 1).cloned().unwrap_or_default(),
+                        type_spec_assemblies.get(row - 1).cloned().unwrap_or_default(),
+                    ),
+                    _ => (String::new(), String::new()),
                 }
             };
             let class_args = if tag == 4 { type_spec_args.get(row.wrapping_sub(1)).cloned().unwrap_or_default() } else { Vec::new() };
             member_refs.push(Arc::new(MemberRef {
                 class_coded: class_c,
                 class_name,
+                class_assembly,
                 class_args,
                 name,
                 is_field,
@@ -939,11 +1026,13 @@ impl Assembly {
         }
 
         Ok(Assembly {
+            name: assembly_name,
             data,
             sections,
             strings_heap,
             us_heap,
             blob_heap,
+            assembly_refs,
             type_refs,
             type_defs,
             field_defs,
@@ -951,6 +1040,7 @@ impl Assembly {
             member_refs,
             method_specs,
             type_specs,
+            type_spec_assemblies,
             type_spec_args,
             interfaces,
             field_data,
@@ -998,16 +1088,23 @@ impl Assembly {
     }
 
     pub fn resolve_type_token(&self, token: u32) -> String {
+        self.resolve_type_token_with_asm(token).0
+    }
+
+    pub fn resolve_type_token_with_asm(&self, token: u32) -> (String, String) {
         let tbl = token >> 24;
         let row = (token & 0x00FF_FFFF) as usize;
         if row == 0 {
-            return String::new();
+            return (String::new(), String::new());
         }
         match tbl {
-            0x01 => self.type_refs.get(row - 1).map(|t| t.full_name()).unwrap_or_default(),
-            0x02 => self.type_defs.get(row - 1).map(|t| t.full_name.clone()).unwrap_or_default(),
-            0x1B => self.type_specs.get(row - 1).cloned().unwrap_or_default(),
-            _ => String::new(),
+            0x01 => self.type_refs.get(row - 1).map(|t| (t.full_name(), t.assembly_name.clone())).unwrap_or_default(),
+            0x02 => (self.type_defs.get(row - 1).map(|t| t.full_name.clone()).unwrap_or_default(), String::new()),
+            0x1B => (
+                self.type_specs.get(row - 1).cloned().unwrap_or_default(),
+                self.type_spec_assemblies.get(row - 1).cloned().unwrap_or_default(),
+            ),
+            _ => (String::new(), String::new()),
         }
     }
 }

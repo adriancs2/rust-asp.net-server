@@ -316,7 +316,11 @@ impl Vm {
     pub fn find_type(&self, n: &str) -> Option<String> {
         if let Some(t) = builtin_type(n) { return Some(t.into()); }
         if self.is_user_type(n) || types::get(n).is_some() { return Some(n.into()); }
-        if let Some(t) = self.asm.type_defs.iter().find(|t| t.full_name.ends_with(&format!(".{}", n))) { return Some(t.full_name.clone()); }
+        for asm in &self.assemblies {
+            if let Some(t) = asm.type_defs.iter().find(|t| t.full_name.ends_with(&format!(".{}", n))) {
+                return Some(t.full_name.clone());
+            }
+        }
         let short = n.strip_prefix("System.").unwrap_or(n);
         for (known, ns) in [("Math Convert DateTime TimeSpan String Int32 Int64 Double Decimal Boolean Char Enum Environment Guid Object EventArgs Array Random", "System"), ("ConfigurationManager", "System.Configuration"), ("Enumerable", "System.Linq"), ("Regex", "System.Text.RegularExpressions"), ("StringBuilder", "System.Text"), ("CultureInfo", "System.Globalization"), ("List`1 Dictionary`2", "System.Collections.Generic"), ("Path File Directory", "System.IO")] {
             let name = short.rsplit('.').next().unwrap();
@@ -354,8 +358,11 @@ impl Vm {
         if self.resolve_virtual(&ty, &format!("get_{}", n), 0, None).is_some() { return true; }
         let mut cur = ty;
         while self.is_user_type(&cur) {
-            let td = &self.asm.type_defs[self.asm.type_by_name[&cur]];
-            if (td.field_list..td.field_end).any(|f| self.asm.field_defs[f - 1].name == n) { return true; }
+            if let Some(&asm_id) = self.type_to_asm.get(&cur) {
+                let asm = &self.assemblies[asm_id];
+                let td = &asm.type_defs[asm.type_by_name[&cur]];
+                if (td.field_list..td.field_end).any(|f| asm.field_defs[f - 1].name == n) { return true; }
+            }
             cur = self.base_of(&cur).unwrap_or_default();
         }
         types::prop(&cur, n).is_some()
@@ -409,7 +416,7 @@ impl Vm {
                             if linq { let mut all = vec![v]; all.extend(a); return Ok(self.external("System.Linq.Enumerable", n, all, None)?.unwrap_or(Value::Null)); }
                             self.call_method(&v, n, a)?
                         }
-                        X::Type(t) if self.is_user_type(&t) => { let m = self.resolve_virtual(&t, n, a.len(), None).ok_or(format!("'{}' does not contain a definition for '{}'", t, n))?; let ret = self.asm.method_defs[m].sig.ret_type.clone(); let v = self.exec_method_def(m, a)?.unwrap_or(Value::Null); self.coerce(v, &ret) }
+                        X::Type(t) if self.is_user_type(&t) => { let (asm_id, m) = self.resolve_virtual(&t, n, a.len(), None).ok_or(format!("'{}' does not contain a definition for '{}'", t, n))?; let ret = self.assemblies[asm_id].method_defs[m].sig.ret_type.clone(); let v = self.exec_method_def(asm_id, m, a)?.unwrap_or(Value::Null); self.coerce(v, &ret) }
                         X::Type(t) => self.external(&t, n, a, None)?.unwrap_or(Value::Null),
                         X::Name(t) => return Err(format!("The name '{}' does not exist in the current context", t)),
                     },

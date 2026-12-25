@@ -29,6 +29,7 @@ These numbers cover what the sample uses. They do not mean that every Web Forms 
 | Inline code | Not supported | `<%= %>`, `<%: %>`, `<%# %>`, `<%$ %>` and `<% %>` blocks |
 | View state | Control text as unsigned JSON | Signed state for the whole control tree, plus control state |
 | Control IDs | Plain ID | `ctl00$...` naming and predictable client IDs |
+| Dependency DLLs | Single application DLL only | Dynamic on-demand loading of C# class library DLLs from `bin/` (direct and transitive) |
 | Verification | Manual | Automatic comparison with real ASP.NET |
 
 ## The sample application
@@ -45,7 +46,7 @@ These numbers cover what the sample uses. They do not mean that every Web Forms 
 | AJAX | `ScriptManager`, `UpdatePanel`, `UpdateProgress`, `Timer` |
 | HTML controls | HTML elements that run on the server |
 | Web Parts | `WebPartManager` and `WebPartZone` in browse mode |
-| Framework | Page lifecycle, all state stores, cross-page posting, `Server.Transfer`, custom server controls, inline expressions, base class library calls |
+| Framework | Page lifecycle, all state stores, cross-page posting, `Server.Transfer`, custom server controls, inline expressions, base class library calls, and dynamic dependency DLLs (`sample-dependency1` and `sample-dependency2`) |
 
 ## What changed in the runtime
 
@@ -56,6 +57,7 @@ These numbers cover what the sample uses. They do not mean that every Web Forms 
 - 32-bit, 64-bit, floating-point and `decimal` arithmetic with .NET formatting.
 - `ref` and `out` arguments across calls, struct copy semantics, boxing, multicast delegates and iterators.
 - Boxed `0` and `false` are no longer treated as `null`.
+- Dynamic on-demand loading of dependency `.dll` files from `bin/` via `AssemblyRef` metadata, with per-frame assembly token resolution, cross-assembly inheritance, structs, delegates, exceptions, static constructors, and lazy x86-64 JIT compilation for eligible dependency methods. Framework and shimmed libraries (`mscorlib`, `System.*`, `Microsoft.*`, `Newtonsoft.Json`, `System.Data.SQLite`) keep using their native Rust shims.
 
 **Web Forms engine**
 
@@ -106,6 +108,7 @@ Responses from real ASP.NET are saved in `tests/webforms/reference`, so the comp
 
 **Not supported yet**
 
+- Native / P/Invoke (`DllImport`) dependency DLLs and unshimmed `.NET Framework` BCL methods. Pure managed C# class library DLLs in `bin/` now load and run dynamically (including transitive dependencies, demonstrated by `sample-dependency1` and `sample-dependency2` on `Framework/Dependencies.aspx`), while `System.*`, `Microsoft.*`, `Newtonsoft.Json`, and `System.Data.SQLite` use Rust shims. Any `.NET Framework` library method not yet shimmed fails with an error naming the missing `Namespace.Type::Method` so it can be added one by one.
 - Web Parts design, catalog, edit and connect modes. Personalization has not been tested.
 - `SqlDataSource` with databases other than SQLite, and `AccessDataSource`.
 - Sending mail.
@@ -126,7 +129,7 @@ Responses from real ASP.NET are saved in `tests/webforms/reference`, so the comp
 
 ## Next steps
 
-1. Run existing Web Forms applications and add each gap they reveal as a new scenario.
+1. Run more existing Web Forms applications and third-party C# class libraries, adding missing `.NET Framework` BCL and `System.*` shims one by one and capturing each gap as a new scenario.
 2. Run the coverage suite on Linux and macOS with the saved responses.
 3. Add database providers beyond SQLite.
 4. Make the signing key configurable, so that restarts keep sessions and forms valid.

@@ -19,12 +19,19 @@ pub fn throw<T>(type_name: &str, msg: impl AsRef<str>) -> Result<T, String> {
 }
 
 pub struct Frame {
+    pub asm_id: usize,
+    pub has_this: bool,
     pub args: Vec<Value>,
     pub locals: Vec<Value>,
 }
 
 pub struct Vm {
     pub asm: Arc<Assembly>,
+    pub assemblies: Vec<Arc<Assembly>>,
+    pub asm_by_name: HashMap<String, usize>,
+    pub failed_assemblies: HashSet<String>,
+    pub type_to_asm: HashMap<String, usize>,
+    pub bin_dirs: Vec<PathBuf>,
     pub app_root: PathBuf,
     pub statics: HashMap<(String, String), Value>,
     pub initialized_types: HashSet<String>,
@@ -33,7 +40,7 @@ pub struct Vm {
     pub last_exception: Option<(String, Value)>,
     pub call_stack: Vec<Frame>,
     pub jit_enabled: bool,
-    pub jit_cache: HashMap<usize, Option<Arc<CompiledMethod>>>,
+    pub jit_cache: HashMap<(usize, usize), Option<Arc<CompiledMethod>>>,
     pub jit_handles: Vec<Value>,
     pub jit_hits: u64,
     /// Classic Web Forms mode: null references, bad casts and bad indexes raise the .NET exceptions.
@@ -50,7 +57,8 @@ pub struct Vm {
     pub web: crate::webforms::WebState,
     bases: HashMap<String, String>,
     structs: HashSet<String>,
-    virtual_cache: HashMap<String, Option<usize>>,
+    interfaces: HashMap<String, Vec<String>>,
+    virtual_cache: HashMap<String, Option<(usize, usize)>>,
 }
 
 enum Then {
@@ -66,15 +74,22 @@ struct Pending {
 
 impl Vm {
     pub fn new(asm: Arc<Assembly>, app_root: PathBuf) -> Self {
-        let mut bases = HashMap::new();
-        for td in &asm.type_defs {
-            let row = td.extends >> 2;
-            let tok = [0x0200_0000u32, 0x0100_0000, 0x1B00_0000, 0][(td.extends & 3) as usize] | row;
-            bases.insert(td.full_name.clone(), asm.resolve_type_token(tok));
+        let mut asm_by_name = HashMap::new();
+        if !asm.name.is_empty() {
+            asm_by_name.insert(asm.name.to_ascii_lowercase(), 0);
         }
-        let structs = bases.iter().filter(|(_, b)| *b == "System.ValueType").map(|(n, _)| n.clone()).collect();
-        Vm {
-            asm,
+        let mut bin_dirs = Vec::new();
+        let bin = app_root.join("bin");
+        if bin.is_dir() {
+            bin_dirs.push(bin);
+        }
+        let mut vm = Vm {
+            asm: Arc::clone(&asm),
+            assemblies: vec![asm],
+            asm_by_name,
+            failed_assemblies: HashSet::new(),
+            type_to_asm: HashMap::new(),
+            bin_dirs,
             app_root,
             statics: HashMap::new(),
             initialized_types: HashSet::new(),
@@ -93,22 +108,153 @@ impl Vm {
             trace: None,
             ran_refs: HashSet::new(),
             web: Default::default(),
-            bases,
-            structs,
+            bases: HashMap::new(),
+            structs: HashSet::new(),
+            interfaces: HashMap::new(),
             virtual_cache: HashMap::new(),
+        };
+        vm.register_assembly_types(0);
+        vm
+    }
+
+    pub fn add_probe_dir(&mut self, dir: PathBuf) {
+        if dir.is_dir() && !self.bin_dirs.iter().any(|d| d == &dir) {
+            self.bin_dirs.push(dir);
+        }
+    }
+
+    pub fn cur_asm_id(&self) -> usize {
+        self.call_stack.last().map(|f| f.asm_id).unwrap_or(0)
+    }
+
+    pub fn cur_asm(&self) -> &Arc<Assembly> {
+        &self.assemblies[self.cur_asm_id()]
+    }
+
+    pub fn find_method(&self, type_name: &str, method_name: &str) -> Option<(usize, usize)> {
+        let &asm_id = self.type_to_asm.get(type_name)?;
+        let m_idx = self.assemblies[asm_id].find_method(type_name, method_name)?;
+        Some((asm_id, m_idx))
+    }
+
+    /// True for framework and natively-shimmed libraries that should keep using Rust shims
+    /// instead of executing their .NET DLL bytecode.
+    fn is_shimmed_assembly(lower: &str) -> bool {
+        lower == "mscorlib"
+            || lower == "netstandard"
+            || lower == "system"
+            || lower.starts_with("system.")
+            || lower.starts_with("microsoft.")
+            || lower == "newtonsoft.json"
+    }
+
+    fn register_assembly_types(&mut self, asm_id: usize) {
+        let asm = Arc::clone(&self.assemblies[asm_id]);
+        let mut base_asm_refs = Vec::new();
+        for td in &asm.type_defs {
+            let row = td.extends >> 2;
+            let tok = [0x0200_0000u32, 0x0100_0000, 0x1B00_0000, 0][(td.extends & 3) as usize] | row;
+            let (base_name, base_asm) = asm.resolve_type_token_with_asm(tok);
+            self.type_to_asm.entry(td.full_name.clone()).or_insert(asm_id);
+            self.bases.insert(td.full_name.clone(), base_name.clone());
+            if base_name == "System.ValueType" {
+                self.structs.insert(td.full_name.clone());
+            }
+            if !base_asm.is_empty() && !Self::is_shimmed_assembly(&base_asm.to_ascii_lowercase()) {
+                base_asm_refs.push(base_asm);
+            }
+        }
+        for (ty, ifaces) in &asm.interfaces {
+            self.interfaces.entry(ty.clone()).or_default().extend(ifaces.iter().cloned());
+        }
+        self.virtual_cache.clear();
+        // Ensure direct non-shimmed base-class assemblies are loaded so inheritance chains are complete.
+        for dep in base_asm_refs {
+            let _ = self.ensure_assembly(&dep);
+        }
+    }
+
+    /// Dynamically loads a dependency DLL by simple assembly name from `bin_dirs` on first use.
+    pub fn ensure_assembly(&mut self, asm_name: &str) -> Option<usize> {
+        let name = asm_name.split(',').next().unwrap_or("").trim();
+        if name.is_empty() {
+            return None;
+        }
+        let lower = name.to_ascii_lowercase();
+        if let Some(&id) = self.asm_by_name.get(&lower) {
+            return Some(id);
+        }
+        if Self::is_shimmed_assembly(&lower) || self.failed_assemblies.contains(&lower) {
+            return None;
+        }
+        let target_file = format!("{}.dll", lower);
+        let mut found_path: Option<PathBuf> = None;
+        for dir in &self.bin_dirs {
+            let direct = dir.join(format!("{}.dll", name));
+            if direct.is_file() {
+                found_path = Some(direct);
+                break;
+            }
+            if let Ok(rd) = std::fs::read_dir(dir) {
+                for entry in rd.flatten() {
+                    let p = entry.path();
+                    if p.is_file() {
+                        if let Some(fname) = p.file_name().and_then(|s| s.to_str()) {
+                            if fname.to_ascii_lowercase() == target_file {
+                                found_path = Some(p);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if found_path.is_some() {
+                break;
+            }
+        }
+        let Some(path) = found_path else {
+            self.failed_assemblies.insert(lower);
+            return None;
+        };
+        match Assembly::load(&path) {
+            Ok(dep) => {
+                let asm_id = self.assemblies.len();
+                println!(
+                    "Dynamically loaded dependency: {} ({} types, {} methods) from {}",
+                    dep.name,
+                    dep.type_defs.len(),
+                    dep.method_defs.len(),
+                    path.display()
+                );
+                let real_lower = dep.name.to_ascii_lowercase();
+                self.assemblies.push(Arc::new(dep));
+                self.asm_by_name.insert(lower, asm_id);
+                if !real_lower.is_empty() {
+                    self.asm_by_name.insert(real_lower, asm_id);
+                }
+                self.register_assembly_types(asm_id);
+                Some(asm_id)
+            }
+            Err(_) => {
+                self.failed_assemblies.insert(lower);
+                None
+            }
         }
     }
 
     pub fn compile_all_eligible_jit(&mut self) -> Vec<Arc<CompiledMethod>> {
         let mut compiled = Vec::new();
-        for m_idx in 0..self.asm.method_defs.len() {
-            let md = &self.asm.method_defs[m_idx];
-            if let Ok(cm) = try_compile_method(&self.asm, md) {
-                let arc = Arc::new(cm);
-                self.jit_cache.insert(m_idx, Some(Arc::clone(&arc)));
-                compiled.push(arc);
-            } else {
-                self.jit_cache.insert(m_idx, None);
+        for asm_id in 0..self.assemblies.len() {
+            let asm = Arc::clone(&self.assemblies[asm_id]);
+            for m_idx in 0..asm.method_defs.len() {
+                let md = &asm.method_defs[m_idx];
+                if let Ok(cm) = try_compile_method(&asm, md) {
+                    let arc = Arc::new(cm);
+                    self.jit_cache.insert((asm_id, m_idx), Some(Arc::clone(&arc)));
+                    compiled.push(arc);
+                } else {
+                    self.jit_cache.insert((asm_id, m_idx), None);
+                }
             }
         }
         compiled
@@ -140,7 +286,7 @@ impl Vm {
             if cur == target || target == "System.Object" {
                 return true;
             }
-            if let Some(list) = self.asm.interfaces.get(&cur) {
+            if let Some(list) = self.interfaces.get(&cur) {
                 if list.iter().any(|i| strip_args(i) == target || self.is_type(i, target)) {
                     return true;
                 }
@@ -158,11 +304,14 @@ impl Vm {
     }
 
     pub fn enum_members(&self, ty: &str) -> Vec<(String, i64)> {
-        if let Some(&i) = self.asm.type_by_name.get(ty) {
-            let td = &self.asm.type_defs[i];
-            return (td.field_list..td.field_end)
-                .filter_map(|f| self.asm.constants.get(&(f - 1)).map(|v| (self.asm.field_defs[f - 1].name.clone(), *v)))
-                .collect();
+        if let Some(&asm_id) = self.type_to_asm.get(ty) {
+            let asm = &self.assemblies[asm_id];
+            if let Some(&i) = asm.type_by_name.get(ty) {
+                let td = &asm.type_defs[i];
+                return (td.field_list..td.field_end)
+                    .filter_map(|f| asm.constants.get(&(f - 1)).map(|v| (asm.field_defs[f - 1].name.clone(), *v)))
+                    .collect();
+            }
         }
         types::get(ty).map(|t| t.members.clone()).unwrap_or_default()
     }
@@ -298,10 +447,13 @@ impl Vm {
     /// The ParseChildren setting of a class: Some(true) when child tags are properties.
     pub fn parse_children(&self, ty: &str) -> Option<bool> {
         let mut cur = ty.to_string();
-        while let Some(&i) = self.asm.type_by_name.get(&cur) {
-            let parent = ((i as u32 + 1) << 5) | 3;
-            if let Some(a) = self.asm.custom_attrs.iter().find(|a| a.0 == parent && a.1 == "System.Web.UI.ParseChildrenAttribute") {
-                return Some(a.2.get(2) == Some(&1));
+        while let Some(&asm_id) = self.type_to_asm.get(&cur) {
+            let asm = &self.assemblies[asm_id];
+            if let Some(&i) = asm.type_by_name.get(&cur) {
+                let parent = ((i as u32 + 1) << 5) | 3;
+                if let Some(a) = asm.custom_attrs.iter().find(|a| a.0 == parent && a.1 == "System.Web.UI.ParseChildrenAttribute") {
+                    return Some(a.2.get(2) == Some(&1));
+                }
             }
             cur = self.bases.get(&cur)?.clone();
         }
@@ -311,7 +463,7 @@ impl Vm {
     // ---- Members ----
 
     /// Finds a method on a user type or its user-defined bases. An explicit interface implementation matches too.
-    pub fn resolve_virtual(&mut self, ty: &str, name: &str, argc: usize, params: Option<&[String]>) -> Option<usize> {
+    pub fn resolve_virtual(&mut self, ty: &str, name: &str, argc: usize, params: Option<&[String]>) -> Option<(usize, usize)> {
         if !self.bases.contains_key(ty) {
             return None;
         }
@@ -321,12 +473,14 @@ impl Vm {
         }
         let mut cur = ty.to_string();
         let mut found = None;
-        while let Some(&ti) = self.asm.type_by_name.get(&cur) {
-            let td = &self.asm.type_defs[ti];
+        while let Some(&asm_id) = self.type_to_asm.get(&cur) {
+            let asm = &self.assemblies[asm_id];
+            let Some(&ti) = asm.type_by_name.get(&cur) else { break };
+            let td = &asm.type_defs[ti];
             let mut candidates: Vec<usize> = Vec::new();
             for pass in 0..2 {
                 for m in td.method_list..td.method_end {
-                    let md = &self.asm.method_defs[m - 1];
+                    let md = &asm.method_defs[m - 1];
                     let same = if pass == 0 { md.name == name } else { md.name.rsplit('.').next() == Some(name) && md.name.contains('.') && !md.name.starts_with('.') };
                     if same && md.sig.param_count == argc {
                         candidates.push(m - 1);
@@ -337,8 +491,8 @@ impl Vm {
                 }
             }
             if !candidates.is_empty() {
-                let exact = params.and_then(|p| candidates.iter().find(|&&c| self.asm.method_defs[c].sig.param_types == p));
-                found = Some(*exact.unwrap_or(&candidates[0]));
+                let exact = params.and_then(|p| candidates.iter().find(|&&c| asm.method_defs[c].sig.param_types == p));
+                found = Some((asm_id, *exact.unwrap_or(&candidates[0])));
                 break;
             }
             cur = self.bases.get(&cur).cloned().unwrap_or_default();
@@ -353,12 +507,12 @@ impl Vm {
         let mut all = vec![target.clone()];
         let argc = args.len();
         all.extend(args);
-        if let Some(m) = self.resolve_virtual(&ty, name, argc, None) {
-            let ret = self.asm.method_defs[m].sig.ret_type.clone();
-            if self.asm.method_defs[m].flags & 0x10 != 0 {
+        if let Some((asm_id, m)) = self.resolve_virtual(&ty, name, argc, None) {
+            let ret = self.assemblies[asm_id].method_defs[m].sig.ret_type.clone();
+            if self.assemblies[asm_id].method_defs[m].flags & 0x10 != 0 {
                 all.remove(0);
             }
-            let v = self.exec_method_def(m, all)?.unwrap_or(Value::Null);
+            let v = self.exec_method_def(asm_id, m, all)?.unwrap_or(Value::Null);
             return Ok(self.coerce(v, &ret));
         }
         let class = self.framework_base(&ty);
@@ -370,22 +524,26 @@ impl Vm {
         let ty = self.type_name(target);
         let mut cur = ty.clone();
         while self.is_user_type(&cur) {
-            if let Some(m) = self.resolve_virtual(&cur, &format!("get_{}", name), 0, None) {
-                let ret = self.asm.method_defs[m].sig.ret_type.clone();
-                let v = self.exec_method_def(m, vec![target.clone()])?.unwrap_or(Value::Null);
+            if let Some((asm_id, m)) = self.resolve_virtual(&cur, &format!("get_{}", name), 0, None) {
+                let ret = self.assemblies[asm_id].method_defs[m].sig.ret_type.clone();
+                let v = self.exec_method_def(asm_id, m, vec![target.clone()])?.unwrap_or(Value::Null);
                 let real = ret.strip_prefix('!').and_then(|n| n.parse::<usize>().ok()).and_then(|n| target.f("$$targs").items().get(n).map(|t| t.to_display_string()));
                 return Ok(self.coerce(v, real.as_deref().unwrap_or(&ret)));
             }
-            let td = &self.asm.type_defs[self.asm.type_by_name[&cur]];
-            if let Some(fd) = (td.field_list..td.field_end).map(|f| &self.asm.field_defs[f - 1]).find(|f| f.name == name) {
-                let ft = fd.type_name.clone();
-                if fd.flags & 0x10 != 0 {
-                    self.ensure_cctor(&cur)?;
-                    return Ok(self.statics.get(&(cur, name.to_string())).cloned().unwrap_or_else(|| self.default_of(&ft)));
-                }
-                if let Value::Obj(o) = target {
-                    if let ObjData::Managed { fields, .. } = &*o.lock().unwrap() {
-                        return Ok(self.coerce(fields.get(name).cloned().unwrap_or(Value::Null), &ft));
+            if let Some(&asm_id) = self.type_to_asm.get(&cur) {
+                let asm = &self.assemblies[asm_id];
+                let td = &asm.type_defs[asm.type_by_name[&cur]];
+                if let Some(fd) = (td.field_list..td.field_end).map(|f| &asm.field_defs[f - 1]).find(|f| f.name == name) {
+                    let ft = fd.type_name.clone();
+                    let is_static = fd.flags & 0x10 != 0;
+                    if is_static {
+                        self.ensure_cctor(&cur)?;
+                        return Ok(self.statics.get(&(cur, name.to_string())).cloned().unwrap_or_else(|| self.default_of(&ft)));
+                    }
+                    if let Value::Obj(o) = target {
+                        if let ObjData::Managed { fields, .. } = &*o.lock().unwrap() {
+                            return Ok(self.coerce(fields.get(name).cloned().unwrap_or(Value::Null), &ft));
+                        }
                     }
                 }
             }
@@ -401,10 +559,10 @@ impl Vm {
     pub fn new_object(&mut self, ty: &str, args: Vec<Value>) -> Result<Value, String> {
         if self.is_user_type(ty) {
             let obj = self.allocate(ty);
-            if let Some(m) = self.resolve_virtual(ty, ".ctor", args.len(), None) {
+            if let Some((asm_id, m)) = self.resolve_virtual(ty, ".ctor", args.len(), None) {
                 let mut all = vec![obj.clone()];
                 all.extend(args);
-                self.exec_method_def(m, all)?;
+                self.exec_method_def(asm_id, m, all)?;
             }
             return Ok(obj);
         }
@@ -444,8 +602,8 @@ impl Vm {
                 if ty.is_empty() {
                     return Ok(v.to_display_string());
                 }
-                if let Some(m) = self.resolve_virtual(&ty, "ToString", 0, None) {
-                    return Ok(self.exec_method_def(m, vec![v.clone()])?.unwrap_or(Value::Null).to_display_string());
+                if let Some((asm_id, m)) = self.resolve_virtual(&ty, "ToString", 0, None) {
+                    return Ok(self.exec_method_def(asm_id, m, vec![v.clone()])?.unwrap_or(Value::Null).to_display_string());
                 }
                 let class = self.framework_base(&ty);
                 match self.external(&class, "ToString", vec![v.clone()], None)? {
@@ -462,8 +620,8 @@ impl Vm {
             return Ok(());
         }
         self.initialized_types.insert(type_name.to_string());
-        if let Some(m_idx) = self.asm.find_method(type_name, ".cctor") {
-            let _ = self.exec_method_def(m_idx, vec![])?;
+        if let Some((asm_id, m_idx)) = self.find_method(type_name, ".cctor") {
+            let _ = self.exec_method_def(asm_id, m_idx, vec![])?;
         }
         Ok(())
     }
@@ -533,9 +691,9 @@ impl Vm {
 
     pub fn invoke_delegate(&mut self, del: &Value, call_args: Vec<Value>) -> Result<Option<Value>, String> {
         let Value::Obj(o) = del else { return throw("System.NullReferenceException", "Object reference not set to an instance of an object.") };
-        let (tok, target) = match &*o.lock().unwrap() {
-            ObjData::Delegate { method_token, target } => (*method_token, (**target).clone()),
-            ObjData::Multicast(list) => (0, Value::list(list.clone())),
+        let (asm_id, tok, target) = match &*o.lock().unwrap() {
+            ObjData::Delegate { asm_id, method_token, target } => (*asm_id, *method_token, (**target).clone()),
+            ObjData::Multicast(list) => (0, 0, Value::list(list.clone())),
             _ => return Err("Expected delegate object".into()),
         };
         if tok == 0 {
@@ -545,23 +703,32 @@ impl Vm {
             }
             return Ok(last);
         }
-        let tok = self.unwrap_method_spec(tok);
+        let tok = self.unwrap_method_spec_in(asm_id, tok);
         let row = (tok & 0x00FF_FFFF) as usize;
         let mut args = call_args;
         match tok >> 24 {
             0x06 => {
-                let md = self.asm.method_defs[row - 1].clone();
+                let md = self.assemblies[asm_id].method_defs[row - 1].clone();
                 // A closed static delegate carries its first argument in the target.
                 if md.sig.has_this || md.sig.param_count == args.len() + 1 {
                     args.insert(0, target);
                 }
-                let r = self.exec_method_def(row - 1, args)?;
+                let r = self.exec_method_def(asm_id, row - 1, args)?;
                 Ok(r.map(|v| self.coerce(v, &md.sig.ret_type)))
             }
             0x0A => {
-                let mr = self.asm.member_refs[row - 1].clone();
+                let mr = self.assemblies[asm_id].member_refs[row - 1].clone();
+                if !mr.class_assembly.is_empty() {
+                    let _ = self.ensure_assembly(&mr.class_assembly);
+                }
                 if mr.sig.has_this {
                     args.insert(0, target);
+                }
+                if self.is_user_type(&mr.class_name) {
+                    if let Some((t_asm, t_m)) = self.resolve_virtual(&mr.class_name, &mr.name, mr.sig.param_count, Some(&mr.sig.param_types)) {
+                        let r = self.exec_method_def(t_asm, t_m, args)?;
+                        return Ok(r.map(|v| self.coerce(v, &mr.sig.ret_type)));
+                    }
                 }
                 self.external(&mr.class_name, &mr.name, args, Some(&mr.sig))
             }
@@ -571,11 +738,10 @@ impl Vm {
 
     pub fn invoke_by_name(&mut self, type_name: &str, method_name: &str, args: Vec<Value>) -> Result<Option<Value>, String> {
         self.ensure_cctor(type_name)?;
-        let m_idx = self
-            .asm
+        let (asm_id, m_idx) = self
             .find_method(type_name, method_name)
             .ok_or_else(|| format!("Method not found: {}::{}", type_name, method_name))?;
-        self.exec_method_def(m_idx, args)
+        self.exec_method_def(asm_id, m_idx, args)
     }
 
     pub fn external(&mut self, class: &str, name: &str, mut args: Vec<Value>, sig: Option<&MethodSig>) -> Result<Option<Value>, String> {
@@ -636,19 +802,19 @@ impl Vm {
         }
     }
 
-    pub fn exec_method_def(&mut self, m_idx: usize, args: Vec<Value>) -> Result<Option<Value>, String> {
-        let md = self.asm.method_defs[m_idx].clone();
+    pub fn exec_method_def(&mut self, asm_id: usize, m_idx: usize, args: Vec<Value>) -> Result<Option<Value>, String> {
+        let md = self.assemblies[asm_id].method_defs[m_idx].clone();
         if md.name != ".cctor" {
             self.ensure_cctor(&md.owner_type)?;
         }
 
         // Native x86-64 JIT fast path when enabled
         if self.jit_enabled {
-            let entry = if let Some(cached) = self.jit_cache.get(&m_idx) {
+            let entry = if let Some(cached) = self.jit_cache.get(&(asm_id, m_idx)) {
                 cached.clone()
             } else {
-                let compiled = try_compile_method(&self.asm, &md).ok().map(Arc::new);
-                self.jit_cache.insert(m_idx, compiled.clone());
+                let compiled = try_compile_method(&self.assemblies[asm_id], &md).ok().map(Arc::new);
+                self.jit_cache.insert((asm_id, m_idx), compiled.clone());
                 compiled
             };
             if let Some(cm) = entry {
@@ -661,7 +827,7 @@ impl Vm {
             return Err(format!("Stack overflow in {}::{}", md.owner_type, md.name));
         }
         let locals = body.local_types.iter().map(|t| self.default_of(t)).collect();
-        self.call_stack.push(Frame { args, locals });
+        self.call_stack.push(Frame { asm_id, has_this: md.sig.has_this, args, locals });
         let res = self.exec_loop(&md, &body.code, &body.eh_clauses);
         self.call_stack.pop();
         if let (Err(e), true) = (&res, self.trace_errors) {
@@ -710,7 +876,7 @@ impl Vm {
             let ty = err.strip_prefix(EX).map(|r| r.split('|').next().unwrap_or("")).unwrap_or("System.NotImplementedException").to_string();
             for c in eh.iter().filter(|c| at >= c.try_offset && at < c.try_offset + c.try_length) {
                 if c.flags == 0 {
-                    let target = self.asm.resolve_type_token(c.class_token);
+                    let target = self.resolve_type_and_load(c.class_token);
                     if target.is_empty() || matches!(target.as_str(), "System.Exception" | "System.Object") || self.is_type(&ty, &target) {
                         let v = self.exception_value(&err);
                         return Ok(Pending { finals, then: Then::Catch(c.handler_offset, v) });
@@ -896,11 +1062,11 @@ impl Vm {
             0xD2 | 0x86 | 0xB4 => { let a = pop!(); stack.push(Value::I4(a.as_i64() as u8 as i32)); }
             0x71 => { let _ = read_u32(code, pc); let addr = pop!(); let v = self.read_maybe_ref(&addr)?; let v = self.copy_struct(v); stack.push(v); }
             0x81 => { let _ = read_u32(code, pc); let v = pop!(); let addr = pop!(); if let (Value::Obj(dst), Value::Obj(src)) = (&addr, &v) { copy_fields(src, dst); } else { self.write_ref(&addr, v)?; } }
-            0x72 => { let tok = read_u32(code, pc); stack.push(Value::Str(self.asm.read_user_string(tok))); }
+            0x72 => { let tok = read_u32(code, pc); stack.push(Value::Str(self.cur_asm().read_user_string(tok))); }
             0x73 => { let tok = read_u32(code, pc); self.do_newobj(tok, stack)?; }
             0x74 | 0x75 => {
                 let tok = read_u32(code, pc);
-                let target = self.asm.resolve_type_token(tok);
+                let target = self.resolve_type_and_load(tok);
                 let val = pop!();
                 if val.is_null() || self.is_instance(&val, &target) {
                     stack.push(val);
@@ -952,7 +1118,7 @@ impl Vm {
             }
             0x7E | 0x7F => {
                 let tok = read_u32(code, pc);
-                let (tname, fname, ftype) = self.resolve_field(tok);
+                let (tname, fname, ftype) = self.resolve_field_and_load(tok);
                 if op == 0x7E && !self.is_user_type(&tname) {
                     if let Some(v) = crate::bcl::static_field(&tname, &fname) {
                         stack.push(v);
@@ -967,17 +1133,17 @@ impl Vm {
                 }
                 if op == 0x7E { let v = self.statics[&key].clone(); let v = self.copy_struct(v); stack.push(v); } else { stack.push(Value::Ref(RefTarget::StaticField(tname, fname))); }
             }
-            0x80 => { let tok = read_u32(code, pc); let (t, f, _) = self.resolve_field(tok); let v = pop!(); self.statics.insert((t, f), v); }
+            0x80 => { let tok = read_u32(code, pc); let (t, f, _) = self.resolve_field_and_load(tok); let v = pop!(); self.statics.insert((t, f), v); }
             0x8C => {
                 let tok = read_u32(code, pc);
-                let ty = self.token_type(tok);
+                let ty = self.resolve_type_and_load(tok);
                 let v = pop!();
                 let v = if v.is_null() && ty == "System.Nullable`1" { v } else { let t = self.nullable_arg(tok).unwrap_or(ty); let v = self.coerce(v, &t); self.copy_struct(v).zero() };
                 stack.push(v);
             }
             0xA5 => {
                 let tok = read_u32(code, pc);
-                let ty = self.token_type(tok);
+                let ty = self.resolve_type_and_load(tok);
                 let v = pop!().unzero();
                 if self.strict && ty != "System.Nullable`1" {
                     let value_type = self.structs.contains(&ty) || matches!(ty.as_str(), "System.Int32" | "System.Boolean" | "System.DateTime" | "System.Decimal" | "System.Double" | "System.Int64" | "System.Char");
@@ -995,7 +1161,7 @@ impl Vm {
             }
             0x8D => {
                 let tok = read_u32(code, pc);
-                let et = self.token_type(tok);
+                let et = self.resolve_type_and_load(tok);
                 let len = pop!().as_i32().max(0) as usize;
                 let items = if self.structs.contains(&et) { (0..len).map(|_| Value::managed(&et)).collect() } else { vec![self.default_of(&et); len] };
                 stack.push(Value::obj(ObjData::Array { elem_type: et, items }));
@@ -1042,7 +1208,7 @@ impl Vm {
                     }
                 }
             }
-            0xD0 => { let tok = read_u32(code, pc); stack.push(Value::I4(tok as i32)); }
+            0xD0 => { let tok = read_u32(code, pc); let asm_id = self.cur_asm_id(); stack.push(Value::I8((((asm_id as u64) << 32) | (tok as u64)) as i64)); }
             0xDD => { let d = read_i32(code, pc) as isize; return Ok(Step::Leave((*pc as isize + d) as usize)); }
             0xDE => { let d = code[*pc] as i8 as isize; *pc += 1; return Ok(Step::Leave((*pc as isize + d) as usize)); }
             0xDC => return Ok(Step::EndFinally),
@@ -1055,21 +1221,38 @@ impl Vm {
                     0x03 => { let b = pop!(); let a = pop!(); stack.push(Value::I4(if b.is_null() { !a.is_null() } else { ord_un(&a, &b).is_gt() } as i32)); }
                     0x04 => { let b = pop!(); let a = pop!(); stack.push(Value::I4(ord(&a, &b).is_lt() as i32)); }
                     0x05 => { let b = pop!(); let a = pop!(); stack.push(Value::I4(ord_un(&a, &b).is_lt() as i32)); }
-                    0x06 => { let tok = read_u32(code, pc); stack.push(Value::I4(tok as i32)); }
+                    0x06 => { let tok = read_u32(code, pc); let asm_id = self.cur_asm_id(); stack.push(Value::I8((((asm_id as u64) << 32) | (tok as u64)) as i64)); }
                     0x07 => {
                         // ldvirtftn: resolve the override now, so the delegate calls the right method
-                        let tok = self.unwrap_method_spec(read_u32(code, pc));
+                        let cur_asm = self.cur_asm_id();
+                        let tok = self.unwrap_method_spec_in(cur_asm, read_u32(code, pc));
                         let obj = pop!();
                         let row = (tok & 0x00FF_FFFF) as usize;
-                        let mut out = tok;
-                        if tok >> 24 == 0x06 {
-                            let m = self.asm.method_defs[row - 1].clone();
-                            let ty = self.type_name(&obj);
-                            if let Some(i) = self.resolve_virtual(&ty, &m.name, m.sig.param_count, Some(&m.sig.param_types)) {
-                                out = 0x0600_0000 | (i as u32 + 1);
+                        let mut out_asm = cur_asm;
+                        let mut out_tok = tok;
+                        match tok >> 24 {
+                            0x06 => {
+                                let m = self.assemblies[cur_asm].method_defs[row - 1].clone();
+                                let ty = self.type_name(&obj);
+                                if let Some((a, i)) = self.resolve_virtual(&ty, &m.name, m.sig.param_count, Some(&m.sig.param_types)) {
+                                    out_asm = a;
+                                    out_tok = 0x0600_0000 | (i as u32 + 1);
+                                }
                             }
+                            0x0A => {
+                                let mr = self.assemblies[cur_asm].member_refs[row - 1].clone();
+                                if !mr.class_assembly.is_empty() {
+                                    let _ = self.ensure_assembly(&mr.class_assembly);
+                                }
+                                let ty = self.type_name(&obj);
+                                if let Some((a, i)) = self.resolve_virtual(&ty, &mr.name, mr.sig.param_count, Some(&mr.sig.param_types)) {
+                                    out_asm = a;
+                                    out_tok = 0x0600_0000 | (i as u32 + 1);
+                                }
+                            }
+                            _ => {}
                         }
-                        stack.push(Value::I4(out as i32));
+                        stack.push(Value::I8((((out_asm as u64) << 32) | (out_tok as u64)) as i64));
                     }
                     0x09 => { let i = read_u16(code, pc); let v = self.get_arg(i); stack.push(v); }
                     0x0A => { let i = read_u16(code, pc); stack.push(Value::Ref(RefTarget::Arg(depth, i))); }
@@ -1079,8 +1262,8 @@ impl Vm {
                     0x0E => { let i = read_u16(code, pc); let v = pop!(); self.set_loc(i, v); }
                     0x13 | 0x14 | 0x1E => {}
                     0x12 => *pc += 1,
-                    0x15 => { let tok = read_u32(code, pc); let addr = pop!(); let ty = self.token_type(tok); let d = self.default_of(&ty); self.write_ref(&addr, d)?; }
-                    0x16 => { let tok = read_u32(code, pc); *constrained = Some(self.token_type(tok)); }
+                    0x15 => { let tok = read_u32(code, pc); let addr = pop!(); let ty = self.resolve_type_and_load(tok); let d = self.default_of(&ty); self.write_ref(&addr, d)?; }
+                    0x16 => { let tok = read_u32(code, pc); *constrained = Some(self.resolve_type_and_load(tok)); }
                     0x1A => return Ok(Step::Rethrow),
                     _ => return Err(format!("Unsupported 0xFE 0x{:02X} in {}::{} at pc={}", op2, md.owner_type, md.name, pc)),
                 }
@@ -1105,30 +1288,42 @@ impl Vm {
         v
     }
 
+    fn resolve_type_and_load(&mut self, tok: u32) -> String {
+        let (ty, dep) = self.cur_asm().resolve_type_token_with_asm(tok);
+        if !dep.is_empty() {
+            let _ = self.ensure_assembly(&dep);
+        }
+        ty
+    }
+
     fn token_type(&self, tok: u32) -> String {
-        self.asm.resolve_type_token(tok)
+        self.cur_asm().resolve_type_token(tok)
     }
 
     fn nullable_arg(&self, tok: u32) -> Option<String> {
         if tok >> 24 != 0x1B || self.token_type(tok) != "System.Nullable`1" {
             return None;
         }
-        self.asm.type_spec_args.get((tok & 0x00FF_FFFF) as usize - 1)?.first().cloned()
+        self.cur_asm().type_spec_args.get((tok & 0x00FF_FFFF) as usize - 1)?.first().cloned()
     }
 
     fn do_call(&mut self, token: u32, virt: bool, constrained: Option<String>, stack: &mut Vec<Value>) -> Result<(), String> {
-        let spec_args = if token >> 24 == 0x2B { self.asm.method_specs[(token & 0x00FF_FFFF) as usize - 1].type_args.clone() } else { Vec::new() };
-        let tok = self.unwrap_method_spec(token);
+        let cur_asm = self.cur_asm_id();
+        let spec_args = if token >> 24 == 0x2B { self.assemblies[cur_asm].method_specs[(token & 0x00FF_FFFF) as usize - 1].type_args.clone() } else { Vec::new() };
+        let tok = self.unwrap_method_spec_in(cur_asm, token);
         let row = (tok & 0x00FF_FFFF) as usize;
         let (class, name, sig, def, class_args) = match tok >> 24 {
             0x06 => {
-                let md = self.asm.method_defs[row - 1].clone();
-                (md.owner_type.clone(), md.name.clone(), md.sig.clone(), Some(row - 1), Vec::new())
+                let md = self.assemblies[cur_asm].method_defs[row - 1].clone();
+                (md.owner_type.clone(), md.name.clone(), md.sig.clone(), Some((cur_asm, row - 1)), Vec::new())
             }
             0x0A => {
-                let mr = self.asm.member_refs[row - 1].clone();
-                if self.trace.is_some() {
+                let mr = self.assemblies[cur_asm].member_refs[row - 1].clone();
+                if self.trace.is_some() && cur_asm == 0 {
                     self.ran_refs.insert(row);
+                }
+                if !mr.class_assembly.is_empty() {
+                    let _ = self.ensure_assembly(&mr.class_assembly);
                 }
                 (mr.class_name.clone(), mr.name.clone(), mr.sig.clone(), None, mr.class_args.clone())
             }
@@ -1153,13 +1348,15 @@ impl Vm {
                     }
                     return throw("System.NullReferenceException", "Object reference not set to an instance of an object.");
                 }
-                let is_virtual = def.map(|d| self.asm.method_defs[d].flags & 0x40 != 0).unwrap_or(true);
+                let is_virtual = def.map(|(a, d)| self.assemblies[a].method_defs[d].flags & 0x40 != 0).unwrap_or(true);
                 if is_virtual {
                     let ty = self.type_name(&this);
                     if let Some(m) = self.resolve_virtual(&ty, &name, sig.param_count, Some(&sig.param_types)) {
                         target_def = Some(m);
-                    } else if def.is_some() && self.asm.method_defs[def.unwrap()].body.is_none() {
-                        target_def = None;
+                    } else if let Some((a, d)) = def {
+                        if self.assemblies[a].method_defs[d].body.is_none() {
+                            target_def = None;
+                        }
                     }
                 }
             }
@@ -1168,7 +1365,16 @@ impl Vm {
             target_def = self.resolve_virtual(&class, &name, sig.param_count, Some(&sig.param_types));
         }
         let ret = match target_def {
-            Some(m) if self.asm.method_defs[m].body.is_some() => self.exec_method_def(m, args)?,
+            Some((a, m)) if self.assemblies[a].method_defs[m].body.is_some() => {
+                // If a struct local was allocated before its dependency DLL was loaded, materialize it before .ctor runs.
+                if name == ".ctor" && sig.has_this && self.structs.contains(&class) && matches!(args.first(), Some(Value::Ref(_))) {
+                    if self.read_maybe_ref(&args[0])?.is_null() {
+                        let inst = self.allocate(&class);
+                        self.write_ref(&args[0], inst)?;
+                    }
+                }
+                self.exec_method_def(a, m, args)?
+            }
             _ => {
                 if sig.has_this && !(class == "System.Nullable`1" && name == ".ctor") && class != "System.Runtime.CompilerServices.TaskAwaiter" {
                     args[0] = self.read_maybe_ref(&args[0])?;
@@ -1190,17 +1396,21 @@ impl Vm {
     }
 
     fn do_newobj(&mut self, token: u32, stack: &mut Vec<Value>) -> Result<(), String> {
-        let tok = self.unwrap_method_spec(token);
+        let cur_asm = self.cur_asm_id();
+        let tok = self.unwrap_method_spec_in(cur_asm, token);
         let row = (tok & 0x00FF_FFFF) as usize;
         let (class, sig, def, class_args) = match tok >> 24 {
             0x06 => {
-                let md = self.asm.method_defs[row - 1].clone();
-                (md.owner_type.clone(), md.sig.clone(), Some(row - 1), Vec::new())
+                let md = self.assemblies[cur_asm].method_defs[row - 1].clone();
+                (md.owner_type.clone(), md.sig.clone(), Some((cur_asm, row - 1)), Vec::new())
             }
             0x0A => {
-                let mr = self.asm.member_refs[row - 1].clone();
-                if self.trace.is_some() {
+                let mr = self.assemblies[cur_asm].member_refs[row - 1].clone();
+                if self.trace.is_some() && cur_asm == 0 {
                     self.ran_refs.insert(row);
+                }
+                if !mr.class_assembly.is_empty() {
+                    let _ = self.ensure_assembly(&mr.class_assembly);
                 }
                 let def = self.resolve_virtual(&mr.class_name, ".ctor", mr.sig.param_count, Some(&mr.sig.param_types));
                 (mr.class_name.clone(), mr.sig.clone(), def, mr.class_args.clone())
@@ -1213,16 +1423,19 @@ impl Vm {
         }
         let mut args = stack.split_off(stack.len() - n);
         if sig.param_types.len() == 2 && sig.param_types[1] == "System.IntPtr" {
-            stack.push(Value::obj(ObjData::Delegate { method_token: args[1].as_i32() as u32, target: Box::new(args[0].clone()) }));
+            let packed = args[1].as_i64() as u64;
+            let del_asm = (packed >> 32) as usize;
+            let del_tok = (packed & 0xFFFF_FFFF) as u32;
+            stack.push(Value::obj(ObjData::Delegate { asm_id: del_asm, method_token: del_tok, target: Box::new(args[0].clone()) }));
             return Ok(());
         }
-        if let Some(m) = def {
+        if let Some((a, m)) = def {
             let obj = self.allocate(&class);
             if !class_args.is_empty() {
                 obj.setf("$$targs", Value::list(class_args.iter().map(|a| Value::str(a.as_str())).collect()));
             }
             args.insert(0, obj.clone());
-            self.exec_method_def(m, args)?;
+            self.exec_method_def(a, m, args)?;
             stack.push(obj);
         } else {
             args.insert(0, Value::Null);
@@ -1233,27 +1446,42 @@ impl Vm {
         Ok(())
     }
 
-    fn unwrap_method_spec(&self, tok: u32) -> u32 {
+    fn unwrap_method_spec_in(&self, asm_id: usize, tok: u32) -> u32 {
         if (tok >> 24) == 0x2B {
             let row = (tok & 0x00FF_FFFF) as usize;
-            self.asm.method_specs.get(row.saturating_sub(1)).map(|ms| ms.method_token).unwrap_or(tok)
+            self.assemblies[asm_id].method_specs.get(row.saturating_sub(1)).map(|ms| ms.method_token).unwrap_or(tok)
         } else {
             tok
         }
     }
 
     fn resolve_field(&self, tok: u32) -> (String, String, String) {
+        let asm = self.cur_asm();
         let row = (tok & 0x00FF_FFFF) as usize;
         match tok >> 24 {
-            0x04 => self.asm.field_defs.get(row.saturating_sub(1)).map(|f| (f.owner_type.clone(), f.name.clone(), f.type_name.clone())).unwrap_or_default(),
-            0x0A => self.asm.member_refs.get(row.saturating_sub(1)).map(|m| (m.class_name.clone(), m.name.clone(), m.sig.ret_type.clone())).unwrap_or_default(),
+            0x04 => asm.field_defs.get(row.saturating_sub(1)).map(|f| (f.owner_type.clone(), f.name.clone(), f.type_name.clone())).unwrap_or_default(),
+            0x0A => asm.member_refs.get(row.saturating_sub(1)).map(|m| (m.class_name.clone(), m.name.clone(), m.sig.ret_type.clone())).unwrap_or_default(),
             _ => Default::default(),
         }
     }
 
+    fn resolve_field_and_load(&mut self, tok: u32) -> (String, String, String) {
+        let row = (tok & 0x00FF_FFFF) as usize;
+        if tok >> 24 == 0x0A {
+            if let Some(m) = self.cur_asm().member_refs.get(row.saturating_sub(1)).cloned() {
+                if !m.class_assembly.is_empty() {
+                    let _ = self.ensure_assembly(&m.class_assembly);
+                }
+                return (m.class_name.clone(), m.name.clone(), m.sig.ret_type.clone());
+            }
+        }
+        self.resolve_field(tok)
+    }
+
     fn get_arg(&self, i: usize) -> Value {
-        let v = self.call_stack.last().and_then(|f| f.args.get(i)).cloned().unwrap_or(Value::Null);
-        self.copy_struct(v)
+        let Some(f) = self.call_stack.last() else { return Value::Null };
+        let v = f.args.get(i).cloned().unwrap_or(Value::Null);
+        if i == 0 && f.has_this { v } else { self.copy_struct(v) }
     }
 
     fn set_arg(&mut self, i: usize, v: Value) {

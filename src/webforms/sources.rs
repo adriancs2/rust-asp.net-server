@@ -96,37 +96,47 @@ fn status(ret: Value, affected: i32) -> Value {
 
 /// Calls a method whose parameter names match the given values.
 fn call_named(vm: &mut Vm, ds: &Value, target: &Value, method: &str, given: &[(String, Value)]) -> R<Value> {
-    let ty = ds.gs("TypeName");
-    let found = vm.asm.type_defs.iter().position(|t| t.full_name == ty).and_then(|ti| {
-        let td = &vm.asm.type_defs[ti];
+    let raw_ty = ds.gs("TypeName");
+    let (ty, asm_hint) = raw_ty.split_once(',').map(|(t, a)| (t.trim(), a.trim())).unwrap_or((raw_ty.trim(), ""));
+    if !asm_hint.is_empty() {
+        let _ = vm.ensure_assembly(asm_hint);
+    }
+    let found = vm.type_to_asm.get(ty).copied().and_then(|asm_id| {
+        let asm = &vm.assemblies[asm_id];
+        let ti = *asm.type_by_name.get(ty)?;
+        let td = &asm.type_defs[ti];
         (td.method_list..td.method_end).map(|m| m - 1).find(|&m| {
-            let md = &vm.asm.method_defs[m];
+            let md = &asm.method_defs[m];
             md.name == method && md.sig.param_count == given.len() && md.param_names.iter().all(|p| given.iter().any(|g| g.0.eq_ignore_ascii_case(p)))
-        })
+        }).map(|m| (asm_id, m))
     });
-    let Some(m) = found else {
+    let Some((asm_id, m)) = found else {
         let names: Vec<&str> = given.iter().map(|g| g.0.as_str()).collect();
         return throw("System.InvalidOperationException", format!("ObjectDataSource '{}' could not find a non-generic method '{}' that has parameters: {}.", ds.gs("ID"), method, names.join(", ")));
     };
-    let md = vm.asm.method_defs[m].clone();
+    let md = vm.assemblies[asm_id].method_defs[m].clone();
     let mut all = if md.sig.has_this { vec![target.clone()] } else { vec![] };
     for (p, t) in md.param_names.iter().zip(&md.sig.param_types) {
         let v = given.iter().find(|g| g.0.eq_ignore_ascii_case(p)).map(|g| g.1.clone()).unwrap_or(Value::Null);
         all.push(if v.is_null() && t == "System.String" { Value::Null } else if vm.is_instance(&v, t) { v } else { vm.convert(&v, t)? });
     }
-    let r = vm.exec_method_def(m, all)?.unwrap_or(Value::Null);
+    let r = vm.exec_method_def(asm_id, m, all)?.unwrap_or(Value::Null);
     Ok(vm.coerce(r, &md.sig.ret_type))
 }
 
 fn object(vm: &mut Vm, ds: &Value) -> R<Value> {
-    let ty = ds.gs("TypeName");
-    if !vm.is_user_type(&ty) {
+    let raw_ty = ds.gs("TypeName");
+    let (ty, asm_hint) = raw_ty.split_once(',').map(|(t, a)| (t.trim(), a.trim())).unwrap_or((raw_ty.trim(), ""));
+    if !asm_hint.is_empty() {
+        let _ = vm.ensure_assembly(asm_hint);
+    }
+    if !vm.is_user_type(ty) {
         return throw("System.InvalidOperationException", format!("The type specified in the TypeName property of ObjectDataSource '{}' could not be found.", ds.gs("ID")));
     }
     let e = args("System.Web.UI.WebControls.ObjectDataSourceEventArgs", &[]);
     raise(vm, ds, "ObjectCreating", e.clone())?;
     let given = e.get("ObjectInstance");
-    if given.is_null() { vm.new_object(&ty, vec![]) } else { Ok(given) }
+    if given.is_null() { vm.new_object(ty, vec![]) } else { Ok(given) }
 }
 
 fn object_select(vm: &mut Vm, ds: &Value, s: &Select) -> R<Rows> {
@@ -269,9 +279,9 @@ fn linq_select(vm: &mut Vm, ds: &Value, s: &Select) -> R<Rows> {
     let (ty, table) = (ds.gs("ContextTypeName"), ds.gs("TableName"));
     if !ds.gs("Select").is_empty() || !ds.gs("GroupBy").is_empty() { return super::unimplemented("System.Web.UI.WebControls.LinqDataSource", "Select/GroupBy projection"); }
     let getter = format!("get_{}", table);
-    let Some(m) = vm.asm.find_method(&ty, &getter) else { return throw("System.InvalidOperationException", format!("Could not find a property or field called '{}' on the data context type '{}' of LinqDataSource '{}'.", table, ty, ds.gs("ID"))) };
-    let target = if vm.asm.method_defs[m].flags & 0x10 != 0 { vec![] } else { vec![vm.new_object(&ty, vec![])?] };
-    let source = vm.exec_method_def(m, target)?.unwrap_or(Value::Null);
+    let Some((asm_id, m)) = vm.find_method(&ty, &getter) else { return throw("System.InvalidOperationException", format!("Could not find a property or field called '{}' on the data context type '{}' of LinqDataSource '{}'.", table, ty, ds.gs("ID"))) };
+    let target = if vm.assemblies[asm_id].method_defs[m].flags & 0x10 != 0 { vec![] } else { vec![vm.new_object(&ty, vec![])?] };
+    let source = vm.exec_method_def(asm_id, m, target)?.unwrap_or(Value::Null);
     let mut items = vm.iterate(&source)?;
     let filter = ds.gs("Where");
     if !filter.is_empty() {
@@ -436,8 +446,10 @@ pub fn change(vm: &mut Vm, ds: &Value, op: &str, keys: &Value, values: &Value, o
                 let item = vm.new_object(&item_type, vec![])?;
                 for (k, v) in &given { set_value(vm, &item, k, v.clone())?; }
                 // The method has one parameter of the item type, whatever its name.
-                let m = vm.asm.find_method(&ds.gs("TypeName"), &ds.gs(&format!("{}Method", op)));
-                let name = m.and_then(|m| vm.asm.method_defs[m].param_names.first().cloned()).unwrap_or_default();
+                let raw_ty = ds.gs("TypeName");
+                let ty_only = raw_ty.split(',').next().unwrap_or("").trim();
+                let m = vm.find_method(ty_only, &ds.gs(&format!("{}Method", op)));
+                let name = m.and_then(|(a, m)| vm.assemblies[a].method_defs[m].param_names.first().cloned()).unwrap_or_default();
                 vec![(name, item)]
             };
             for (k, v) in &call { input.map(|m| m.set(Value::str(k.as_str()), v.clone())); }

@@ -61,6 +61,16 @@
     <Reference Include="System.EnterpriseServices" />
     <Reference Include="System.Data.SQLite"><HintPath>lib\System.Data.SQLite.dll</HintPath></Reference>
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\sample-dependency1\SampleDependency1.csproj">
+      <Project>{8B3C2D4E-5F6A-4B7C-9D8E-0F1A2B3C4D5E}</Project>
+      <Name>SampleDependency1</Name>
+    </ProjectReference>
+    <ProjectReference Include="..\sample-dependency2\SampleDependency2.csproj">
+      <Project>{7A2B1C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D}</Project>
+      <Name>SampleDependency2</Name>
+    </ProjectReference>
+  </ItemGroup>
   <!-- items:begin -->
   <ItemGroup>
     <Content Include="Account\Login.aspx" />
@@ -129,6 +139,9 @@
     <Content Include="Framework\Counter.ascx" />
     <Compile Include="Framework\Counter.ascx.cs"><DependentUpon>Counter.ascx</DependentUpon><SubType>ASPXCodeBehind</SubType></Compile>
     <Compile Include="Framework\Counter.ascx.designer.cs"><DependentUpon>Counter.ascx</DependentUpon></Compile>
+    <Content Include="Framework\Dependencies.aspx" />
+    <Compile Include="Framework\Dependencies.aspx.cs"><DependentUpon>Dependencies.aspx</DependentUpon><SubType>ASPXCodeBehind</SubType></Compile>
+    <Compile Include="Framework\Dependencies.aspx.designer.cs"><DependentUpon>Dependencies.aspx</DependentUpon></Compile>
     <Content Include="Framework\Expressions.aspx" />
     <Compile Include="Framework\Expressions.aspx.cs"><DependentUpon>Expressions.aspx</DependentUpon><SubType>ASPXCodeBehind</SubType></Compile>
     <Compile Include="Framework\Expressions.aspx.designer.cs"><DependentUpon>Expressions.aspx</DependentUpon></Compile>

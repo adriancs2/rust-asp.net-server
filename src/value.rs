@@ -149,6 +149,7 @@ pub enum ObjData {
     FileInfo { path: String, is_dir: bool },
     Tuple(Vec<Value>),
     Delegate {
+        asm_id: usize,
         method_token: u32,
         target: Box<Value>,
     },
