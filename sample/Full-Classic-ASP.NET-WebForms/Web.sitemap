@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<siteMap xmlns="http://schemas.microsoft.com/AspNet/SiteMap-File-1.0">
+  <siteMapNode url="~/Default.aspx" title="Dashboard" description="A working tour of every classic ASP.NET Web Forms control.">
+    <siteMapNode title="Standard" icon="fa-solid fa-cube">
+      <siteMapNode url="~/Standard/Buttons.aspx" title="Buttons and links" description="Button, LinkButton, ImageButton and HyperLink, with click and command events." />
+      <siteMapNode url="~/Standard/TextInputs.aspx" title="Text and labels" description="TextBox in every mode, Label, Literal, Localize and HiddenField." />
+      <siteMapNode url="~/Standard/Lists.aspx" title="Lists and choices" description="DropDownList, ListBox, CheckBoxList, RadioButtonList, BulletedList, CheckBox and RadioButton." />
+      <siteMapNode url="~/Standard/Containers.aspx" title="Containers" description="Panel, PlaceHolder, MultiView, View, Table and controls created in code." />
+      <siteMapNode url="~/Standard/Media.aspx" title="Images and content" description="Image, ImageMap, AdRotator, Xml and Substitution." />
+      <siteMapNode url="~/Standard/CalendarDemo.aspx" title="Calendar" description="Date selection, month navigation and per-day rendering." />
+      <siteMapNode url="~/Standard/WizardDemo.aspx" title="Wizard" description="Multi-step forms with a sidebar and a completion step." />
+      <siteMapNode url="~/Standard/Upload.aspx" title="File upload" description="FileUpload with multipart form posts." />
+    </siteMapNode>
+    <siteMapNode title="Data" icon="fa-solid fa-table">
+      <siteMapNode url="~/Data/Grid.aspx" title="GridView" description="Paging, sorting, selecting, editing and deleting through an ObjectDataSource." />
+      <siteMapNode url="~/Data/Records.aspx" title="DetailsView and FormView" description="Single-record display, edit and insert." />
+      <siteMapNode url="~/Data/Repeaters.aspx" title="Repeater and DataList" description="Template-driven lists with item events." />
+      <siteMapNode url="~/Data/Listing.aspx" title="ListView and DataPager" description="Layout templates, groups and external paging." />
+      <siteMapNode url="~/Data/Legacy.aspx" title="DataGrid" description="The original 1.x grid with every column type." />
+      <siteMapNode url="~/Data/Sources.aspx" title="Data sources" description="SqlDataSource, XmlDataSource, ObjectDataSource parameters and SiteMapDataSource." />
+    </siteMapNode>
+    <siteMapNode title="Validation" icon="fa-solid fa-circle-check">
+      <siteMapNode url="~/Validation/Validators.aspx" title="Validators" description="All validators, validation groups and ValidationSummary." />
+    </siteMapNode>
+    <siteMapNode title="Navigation" icon="fa-solid fa-compass">
+      <siteMapNode url="~/Navigation/Menus.aspx" title="Menu and SiteMapPath" description="Static and dynamic menus, and breadcrumb trails." />
+      <siteMapNode url="~/Navigation/Trees.aspx" title="TreeView" description="Expandable, checkable and data-bound trees." />
+    </siteMapNode>
+    <siteMapNode title="Login" icon="fa-solid fa-user-lock">
+      <siteMapNode url="~/Account/Login.aspx" title="Login" description="Forms authentication with the Login and PasswordRecovery controls." />
+      <siteMapNode url="~/Account/Status.aspx" title="Login status" description="LoginView, LoginName and LoginStatus." />
+      <siteMapNode url="~/Account/Register.aspx" title="Register" description="CreateUserWizard backed by a custom membership provider." />
+      <siteMapNode url="~/Account/Password.aspx" title="Change password" description="The ChangePassword control." />
+    </siteMapNode>
+    <siteMapNode title="AJAX" icon="fa-solid fa-arrows-rotate">
+      <siteMapNode url="~/Ajax/Panels.aspx" title="UpdatePanel" description="ScriptManager, UpdatePanel, UpdateProgress and Timer." />
+    </siteMapNode>
+    <siteMapNode title="HTML controls" icon="fa-solid fa-code">
+      <siteMapNode url="~/Html/HtmlControls.aspx" title="HTML server controls" description="Plain HTML elements that run on the server." />
+    </siteMapNode>
+    <siteMapNode title="Web Parts" icon="fa-solid fa-table-cells-large">
+      <siteMapNode url="~/Portal/Parts.aspx" title="Web Parts" description="WebPartManager, WebPartZone and generic web parts." />
+    </siteMapNode>
+    <siteMapNode title="Framework" icon="fa-solid fa-gears">
+      <siteMapNode url="~/Framework/Composition.aspx" title="Composition" description="User controls, custom server controls, templates and nested master pages." />
+      <siteMapNode url="~/Framework/State.aspx" title="State" description="ViewState, ControlState, Session, Application, Cache, cookies and query string." />
+      <siteMapNode url="~/Framework/Lifecycle.aspx" title="Page lifecycle" description="The order of page and control events." />
+      <siteMapNode url="~/Framework/Expressions.aspx" title="Inline expressions" description="Code blocks, encoded output, data binding and expression builders." />
+      <siteMapNode url="~/Framework/Runtime.aspx" title="Runtime services" description="Request, Response, Server, configuration and base class library calls." />
+    </siteMapNode>
+  </siteMapNode>
+</siteMap>

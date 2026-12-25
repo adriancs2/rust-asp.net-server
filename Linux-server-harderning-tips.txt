@@ -1,0 +1,21 @@
+### 1. Lock Down SSH (the #1 target)
+- **SSH keys only:** Generate an `ed25519` key and set `PasswordAuthentication no` and `PermitRootLogin no` in `/etc/ssh/sshd_config`.
+- **Even better (Zero public SSH):** Install **Tailscale** (free personal plan) and close port 22 to the public internet completely so only your own devices can SSH in.
+
+### 2. Firewall (`ufw`)
+- Default deny all incoming traffic; allow **only** ports `80` and `443` (plus SSH if not using Tailscale).
+- Bind databases (MySQL/Postgres) and admin dashboards to `127.0.0.1` (or Unix Domain Sockets) so they are never reachable from the internet.
+
+### 3. Auto-Ban & Auto-Patch
+- **`fail2ban`** (or **CrowdSec**): Automatically bans IPs that hammer SSH or HTTP login endpoints.
+- **`unattended-upgrades`** (Debian/Ubuntu): Automatically installs OS and OpenSSL security patches.
+
+### 4. Process & File Isolation (Linux's superpower)
+- Never run your web server as `root`. Run `rusthttp-server` (and each site worker) as a dedicated low-privilege user (e.g., `site1`, `site2`) with `CAP_NET_BIND_SERVICE` only on the main proxy for ports 80/443.
+- Use `systemd` sandboxing (`NoNewPrivileges=true`, `ProtectSystem=strict`, `ReadWritePaths=/srv/site1/App_Data`). Even if one site is compromised, it cannot touch other sites or the OS.
+
+### 5. Edge Protection (Optional, Free)
+- Put **Cloudflare** in front (free tier) to hide your VPS IP, block bots/WAF attacks, and absorb DDoS.
+- Or use **Cloudflare Tunnel (`cloudflared`)** so your VPS has **zero open public ports at all** (not even 80, 443, or 22).
+
+Paired with your Pageless app hardening (no `Server` header, `HttpOnly`/`Secure`/`SameSite=Lax` cookies, PBKDF2 hashing, uploads outside web root), a minimal Linux VPS is rock-solid.

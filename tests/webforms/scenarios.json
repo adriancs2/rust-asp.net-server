@@ -1,0 +1,127 @@
+{
+  "about": "Each scenario is one browser session that starts from reset data. 'click' names a button or link by id, name, value or text; 'text@2' is the second match.",
+  "scenarios": [
+    { "name": "dashboard", "steps": [ { "get": "/Default.aspx" }, { "get": "/", "name": "root" }, { "click": "Sign in" } ] },
+    { "name": "buttons", "steps": [
+      { "get": "/Standard/Buttons.aspx" }, { "click": "btnSave" }, { "click": "btnApprove" }, { "click": "lnkRefresh" }, { "click": "lnkArchive" }, { "click": "imgSave" }, { "click": "btnScript" }, { "click": "btnConfirm" } ] },
+    { "name": "text-inputs", "steps": [
+      { "get": "/Standard/TextInputs.aspx" },
+      { "name": "dangerous", "set": { "txtName": "Ann <b> & Co" }, "click": "btnSubmit" },
+      { "name": "fill", "set": { "txtName": "Ann & Co", "txtPassword": "secret", "txtNotes": "one\r\ntwo & three", "txtEmail": "ann@example.com", "txtAge": "42", "txtStart": "2025-04-01", "hidToken": "changed" }, "click": "btnSubmit" },
+      { "name": "same-again", "click": "btnSubmit" },
+      { "name": "auto-postback", "set": { "txtAuto": "typed" }, "event": [ "txtAuto", "" ] } ] },
+    { "name": "lists", "steps": [
+      { "get": "/Standard/Lists.aspx" },
+      { "name": "read", "click": "btnRead" },
+      { "name": "choose", "set": { "ddlCity": "osl", "ddlProduct": "5", "lstSkills": [ "Rust", "SQL" ], "cblDays_1": true, "cblDays_0": false, "chkNews": false, "Pay": "radCash", "rblSize": "L", "rblList": "Two", "cblFlow_1": true }, "click": "btnRead" },
+      { "name": "auto-city", "set": { "ddlCity": "kul" }, "event": [ "ddlCity", "" ] },
+      { "name": "auto-check", "set": { "chkLeft": true }, "event": [ "chkLeft", "" ] },
+      { "click": "btnChange" }, { "name": "read-changed", "click": "btnRead" }, { "click": "Second action" } ] },
+    { "name": "containers", "steps": [
+      { "get": "/Standard/Containers.aspx" },
+      { "name": "panel", "set": { "txtPanel": "hello", "dyn1": "first" }, "click": "btnPanel" },
+      { "name": "hide-panel", "set": { "chkShow": false }, "event": [ "chkShow", "" ] },
+      { "click": "btnNextView" }, { "click": "btnJump" }, { "click": "btnFirst" }, { "name": "next-again", "click": "btnNextView" }, { "click": "btnPrevView" },
+      { "click": "btnAddRow" }, { "name": "second-field", "set": { "dyn1": "a", "dyn2": "b" }, "click": "btnAddRow" } ] },
+    { "name": "media", "steps": [ { "get": "/Standard/Media.aspx" }, { "click": "West" }, { "click": "Centre" } ] },
+    { "name": "calendar", "steps": [
+      { "get": "/Standard/CalendarDemo.aspx" }, { "click": "March 14" }, { "click": "Select week 3" }, { "click": "Select the whole month" }, { "click": "Go to the next month" }, { "click": "April 2" }, { "click": "Go to the previous month@2" }, { "click": "January 8" } ] },
+    { "name": "wizard", "steps": [
+      { "get": "/Standard/WizardDemo.aspx" }, { "name": "next-empty", "click": "Next" },
+      { "name": "next", "set": { "txtCustomer": "Ann & Co" }, "click": "Next" },
+      { "name": "previous", "click": "Previous" }, { "name": "next-2", "click": "Next" },
+      { "name": "items", "set": { "cblItems_0": true, "cblItems_2": true }, "click": "Next" }, { "name": "notes", "set": { "txtNotes": "Fragile" }, "click": "Next" },
+      { "name": "sidebar", "click": "Items" }, { "name": "cancel", "click": "Cancel" }, { "name": "sidebar-review", "click": "Review" }, { "click": "Finish" } ] },
+    { "name": "upload", "steps": [
+      { "get": "/Standard/Upload.aspx" }, { "name": "empty", "click": "btnUpload" },
+      { "name": "file", "files": { "fuFile": [ "note.txt", "hello & upload" ] }, "click": "btnUpload" } ] },
+    { "name": "grid", "steps": [
+      { "get": "/Data/Grid.aspx" }, { "click": "Select@2" }, { "name": "page-2", "event": [ "gvProducts", "Page$2" ] }, { "name": "last", "click": "Last" }, { "name": "first", "click": "First" },
+      { "name": "sort", "click": "Price" }, { "name": "sort-desc", "click": "Price" }, { "name": "sort-name", "click": "Name" },
+      { "click": "Edit@2" }, { "name": "cancel", "click": "Cancel" }, { "name": "edit-3", "click": "Edit@3" },
+      { "name": "update", "set": { "txtName": "Cajun mix", "Price": "8.75", "Stock": "33", "ctl04$ctl03": true }, "click": "Update" },
+      { "click": "Delete@1" }, { "click": "Restock" } ] },
+    { "name": "grid-auto", "steps": [ { "get": "/Data/Grid.aspx" }, { "name": "auto-page-2", "event": [ "gvAuto", "Page$2" ] } ] },
+    { "name": "records", "steps": [
+      { "get": "/Data/Records.aspx" }, { "name": "next", "click": ">" }, { "name": "last", "click": ">>" }, { "name": "first", "click": "<<" },
+      { "name": "edit", "event": [ "dvProduct", "Edit$0" ] },
+      { "name": "update", "set": { "Name": "Star anise", "Stock": "12" }, "click": "Update" },
+      { "name": "new", "click": "New" },
+      { "name": "insert", "set": { "Name": "Rye flour", "Category": "Produce", "Price": "3.20", "Stock": "9" }, "click": "Insert" },
+      { "name": "delete", "click": "Delete" },
+      { "name": "forged-event", "event": [ "dvProduct", "Delete$99" ] },
+      { "name": "form-page-3", "event": [ "fvProduct", "Page$3" ] },
+      { "name": "form-edit", "click": "btnEdit" },
+      { "name": "form-update", "set": { "txtName": "Pears", "txtPrice": "9.99", "chkGone": true }, "click": "btnUpdate" },
+      { "name": "form-new", "click": "btnNew" }, { "name": "form-cancel", "click": "btnCancel" },
+      { "name": "form-page-11", "event": [ "fvProduct", "Page$11" ] },
+      { "name": "query", "get": "/Data/Records.aspx?id=5" } ] },
+    { "name": "repeaters", "steps": [
+      { "get": "/Data/Repeaters.aspx" }, { "click": "Pick@3" }, { "click": "Select@2" }, { "name": "edit", "click": "Edit@1" }, { "name": "cancel", "click": "Cancel" }, { "name": "edit-2", "click": "Edit@2" },
+      { "name": "save", "set": { "txtName": "Renamed" }, "click": "Save" } ] },
+    { "name": "listing", "steps": [
+      { "get": "/Data/Listing.aspx" }, { "name": "page-2", "event": [ "dpProducts$ctl01$ctl01", "" ] }, { "name": "next", "click": "Next" }, { "name": "group", "click": "...@1" }, { "name": "last", "click": "Last" }, { "name": "first", "click": "First" }, { "name": "page-3", "event": [ "dpProducts$ctl01$ctl02", "" ] },
+      { "click": "Select@2" }, { "click": "Sort by price" }, { "name": "sort-desc", "click": "Sort by price" },
+      { "click": "Edit@1" }, { "name": "cancel", "click": "Cancel" }, { "name": "edit-again", "click": "Edit@1" }, { "name": "update", "set": { "txtName": "Edited item" }, "click": "Update" },
+      { "name": "insert", "set": { "txtNew": "Sage", "txtNewPrice": "2.75" }, "click": "Insert" }, { "name": "last-page", "click": "Last" } ] },
+    { "name": "datagrid", "steps": [
+      { "get": "/Data/Legacy.aspx" }, { "click": "Select@2" }, { "name": "page-3", "event": [ "dgProducts$ctl08$ctl02", "" ] }, { "name": "page-1", "event": [ "dgProducts$ctl08$ctl00", "" ] }, { "name": "sort", "event": [ "dgProducts$ctl02$ctl01", "" ] },
+      { "click": "Edit@2" }, { "name": "cancel", "click": "Cancel" }, { "name": "edit-1", "click": "Edit@1" }, { "name": "save", "set": { "txtStock": "77" }, "click": "Save" }, { "click": "Delete@2" } ] },
+    { "name": "sources", "steps": [
+      { "get": "/Data/Sources.aspx" }, { "name": "filter", "set": { "txtCity": "lon" }, "event": [ "txtCity", "" ] }, { "name": "clear", "set": { "txtCity": "" }, "event": [ "txtCity", "" ] },
+      { "name": "category", "set": { "ddlCategory": "Produce" }, "event": [ "ddlCategory", "" ] },
+      { "name": "linq-next", "click": "lnkNext" }, { "name": "linq-sort", "event": [ "gvLinq", "Sort$Name" ] }, { "name": "linq-search", "set": { "txtSearch": "ea" }, "event": [ "txtSearch", "" ] },
+      { "click": "btnInsert" }, { "name": "sort", "event": [ "gvCustomers", "Sort$City" ] }, { "click": "Edit@1" }, { "name": "update", "set": { "Company": "Changed company" }, "click": "Update" }, { "click": "Delete@2" } ] },
+    { "name": "validators", "steps": [
+      { "get": "/Validation/Validators.aspx" }, { "name": "empty", "click": "btnValidate" },
+      { "name": "wrong", "set": { "txtUser": "ann", "txtMail": "nope", "txtYears": "12", "txtFrom": "2025-05-10", "txtTo": "2025-05-01", "txtEven": "3" }, "click": "btnValidate" },
+      { "name": "bad-types", "set": { "txtMail": "a@b.co", "txtYears": "x", "txtFrom": "never", "txtTo": "", "txtEven": "4" }, "click": "btnValidate" },
+      { "name": "right", "set": { "txtYears": "30", "txtFrom": "5/1/2025", "txtTo": "5/10/2025" }, "click": "btnValidate" },
+      { "click": "btnSecond" }, { "name": "second-ok", "set": { "ddlPick": "First" }, "click": "btnSecond" }, { "click": "btnSkip" } ] },
+    { "name": "menus", "steps": [ { "get": "/Navigation/Menus.aspx" }, { "click": "Recent" }, { "click": "File" }, { "name": "table", "click": "Gamma" } ] },
+    { "name": "trees", "steps": [
+      { "get": "/Navigation/Trees.aspx" }, { "click": "Expand Source" }, { "name": "select", "click": "vm.rs" }, { "name": "check", "set": { "tvFilesn3CheckBox": true, "tvFilesn2CheckBox": false }, "click": "btnChecked" },
+      { "click": "Collapse Source" }, { "click": "btnExpand" }, { "click": "btnCollapse" }, { "name": "xml-node", "click": "Hardware" } ] },
+    { "name": "login", "steps": [
+      { "get": "/Account/Login.aspx" }, { "name": "empty", "click": "LoginButton" }, { "name": "wrong", "set": { "ctlLogin$UserName": "admin", "Password": "wrong" }, "click": "LoginButton" },
+      { "name": "right", "set": { "ctlLogin$UserName": "admin", "Password": "sample-pass" }, "click": "LoginButton" },
+      { "name": "signed-in-home", "get": "/Default.aspx" }, { "name": "protected", "get": "/Account/Password.aspx" }, { "name": "change-cancel", "click": "CancelPushButton" }, { "name": "protected-again", "get": "/Account/Password.aspx" },
+      { "name": "change-mismatch", "set": { "CurrentPassword": "sample-pass", "NewPassword": "another-pass", "ConfirmNewPassword": "different" }, "click": "ChangePasswordPushButton" },
+      { "name": "change-wrong", "set": { "CurrentPassword": "bad", "NewPassword": "another-pass", "ConfirmNewPassword": "another-pass" }, "click": "ChangePasswordPushButton" },
+      { "name": "change-ok", "set": { "CurrentPassword": "sample-pass", "NewPassword": "another-pass", "ConfirmNewPassword": "another-pass" }, "click": "ChangePasswordPushButton" },
+      { "name": "continue", "click": "ContinuePushButton" }, { "name": "sign-out", "click": "Logout" } ] },
+    { "name": "login-template", "steps": [
+      { "get": "/Account/Login.aspx" }, { "name": "wrong", "set": { "ctlTemplated$UserName": "admin", "ctlTemplated$Password": "no" }, "click": "ctlTemplated$LoginButton" },
+      { "name": "right", "set": { "ctlTemplated$UserName": "admin", "ctlTemplated$Password": "sample-pass" }, "click": "ctlTemplated$LoginButton" } ] },
+    { "name": "login-viewer", "steps": [
+      { "name": "protected", "get": "/Account/Password.aspx" }, { "name": "right", "set": { "ctlLogin$UserName": "viewer", "Password": "sample-pass", "RememberMe": true }, "click": "LoginButton" },
+      { "name": "status", "get": "/Account/Status.aspx" }, { "name": "master-sign-out", "click": "Sign out" } ] },
+    { "name": "recovery", "steps": [
+      { "get": "/Account/Login.aspx" }, { "name": "unknown", "set": { "UserNameContainerID$UserName": "nobody" }, "click": "UserNameContainerID$SubmitButton" },
+      { "name": "known", "set": { "UserNameContainerID$UserName": "viewer" }, "click": "UserNameContainerID$SubmitButton" },
+      { "name": "wrong-answer", "set": { "Answer": "red" }, "click": "QuestionContainerID$SubmitButton" }, { "name": "right-answer", "set": { "Answer": "grey" }, "click": "QuestionContainerID$SubmitButton" } ] },
+    { "name": "register", "steps": [
+      { "get": "/Account/Register.aspx" }, { "name": "empty", "click": "Create User" },
+      { "name": "duplicate", "set": { "UserName": "admin", "Password": "sample-pass", "ConfirmPassword": "sample-pass", "Email": "x@example.com", "Question": "q", "Answer": "a" }, "click": "Create User" },
+      { "name": "short", "set": { "UserName": "newbie", "Password": "abc", "ConfirmPassword": "abc" }, "click": "Create User" },
+      { "name": "created", "set": { "Password": "sample-pass", "ConfirmPassword": "sample-pass" }, "click": "Create User" }, { "click": "Continue" } ] },
+    { "name": "ajax", "steps": [
+      { "get": "/Ajax/Panels.aspx" }, { "name": "full", "click": "btnFull" }, { "name": "async-inside", "click": "btnInside", "async": true, "panel": "upMain" }, { "name": "async-outside", "click": "btnOutside", "async": true }, { "name": "tick", "event": [ "tmrTick", "" ], "async": true, "panel": "upTimer" } ] },
+    { "name": "html-controls", "steps": [
+      { "get": "/Html/HtmlControls.aspx" },
+      { "name": "submit", "set": { "hText": "typed & x", "hArea": "more", "hSelect": "Gamma", "hCheck": false, "grp": "B", "hEmail": "e@example.com" }, "click": "hSubmit" },
+      { "click": "hButton" }, { "click": "hRich" }, { "click": "hAction" }, { "click": "hImage" } ] },
+    { "name": "web-parts", "steps": [ { "get": "/Portal/Parts.aspx" }, { "click": "May 7" }, { "click": "Go to the next month" } ] },
+    { "name": "composition", "steps": [
+      { "get": "/Framework/Composition.aspx" }, { "click": "btnUp" }, { "name": "second", "click": "ucSecond$btnUp" }, { "name": "loaded", "click": "ucLoaded$btnUp" }, { "name": "loaded-2", "click": "ucLoaded$btnUp" },
+      { "name": "more", "click": "more" }, { "name": "less", "set": { "box": "9" }, "click": "less" }, { "name": "rate", "set": { "rating": "4" }, "click": "btnPost" }, { "name": "post", "click": "btnPost" }, { "click": "Clear" } ] },
+    { "name": "state", "steps": [
+      { "get": "/Framework/State.aspx" }, { "click": "btnPost" }, { "name": "query", "get": "/Framework/State.aspx?name=Ann%20Lee&tag=a&tag=b" }, { "click": "btnClear" } ] },
+    { "name": "lifecycle", "steps": [
+      { "get": "/Framework/Lifecycle.aspx" }, { "name": "post", "set": { "txtValue": "edited" }, "click": "btnGo" }, { "click": "btnFail" }, { "name": "cross-page", "set": { "txtValue": "carried & over" }, "click": "btnCross" },
+      { "name": "again", "get": "/Framework/Lifecycle.aspx" }, { "click": "btnTransfer" }, { "name": "again-2", "get": "/Framework/Lifecycle.aspx" }, { "click": "btnRedirect" }, { "name": "direct", "get": "/Framework/Target.aspx" } ] },
+    { "name": "expressions", "steps": [ { "get": "/Framework/Expressions.aspx" }, { "click": "btnBind" } ] },
+    { "name": "runtime", "steps": [ { "get": "/Framework/Runtime.aspx" } ] },
+    { "name": "not-found", "steps": [ { "name": "secret-config", "get": "/Default.aspx?x=1" } ] }
+  ]
+}

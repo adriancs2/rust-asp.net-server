@@ -1,0 +1,813 @@
+HTTP 200 /Navigation/Menus.aspx
+<!doctype>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta content="width=device-width, initial-scale=1" name="viewport">
+<title>
+Menu and SiteMapPath
+</title>
+<link href="../Content/fontawesome/css/all.min.css" rel="stylesheet">
+<link href="../Content/css/admin.css" rel="stylesheet">
+<style type="text/css">
+/* <![CDATA[ */ #MainContent_mnuActions img.icon { border-style:none;
+vertical-align:middle;
+}
+#MainContent_mnuActions img.separator { border-style:none;
+display:block;
+}
+#MainContent_mnuActions img.horizontal-separator { border-style:none;
+vertical-align:middle;
+}
+#MainContent_mnuActions ul { list-style:none;
+margin:0;
+padding:0;
+width:auto;
+}
+#MainContent_mnuActions ul.dynamic { border-color:#DDE3E8;
+border-width:1px;
+border-style:Solid;
+z-index:1;
+}
+#MainContent_mnuActions a { text-decoration:none;
+white-space:nowrap;
+display:block;
+}
+#MainContent_mnuActions a.static { padding:0px 8px 0px 8px;
+text-decoration:none;
+}
+#MainContent_mnuActions a.popout-dynamic { background:url("[resource]") no-repeat right center;
+padding-right:14px;
+}
+#MainContent_mnuActions a.static.selected { font-weight:bold;
+text-decoration:none;
+}
+/* ]]> */
+</style>
+<style type="text/css">
+/* <![CDATA[ */ #MainContent_mnuSite img.icon { border-style:none;
+vertical-align:middle;
+}
+#MainContent_mnuSite img.separator { border-style:none;
+display:block;
+}
+#MainContent_mnuSite ul { list-style:none;
+margin:0;
+padding:0;
+width:auto;
+}
+#MainContent_mnuSite ul.dynamic { z-index:1;
+}
+#MainContent_mnuSite a { text-decoration:none;
+white-space:nowrap;
+display:block;
+}
+#MainContent_mnuSite a.popout { background-image:url("[resource]");
+background-repeat:no-repeat;
+background-position:right center;
+padding-right:14px;
+}
+/* ]]> */
+</style>
+<style type="text/css">
+.MainContent_mnuTable_0 { background-color:white;
+visibility:hidden;
+display:none;
+position:absolute;
+left:0px;
+top:0px;
+}
+.MainContent_mnuTable_1 { text-decoration:none;
+}
+.MainContent_mnuTable_2 { }
+</style>
+</head>
+<body>
+<form action="./Menus.aspx" id="form1" method="post">
+<div class="aspNetHidden">
+<input id="__EVENTTARGET" name="__EVENTTARGET" type="hidden" value="">
+<input id="__EVENTARGUMENT" name="__EVENTARGUMENT" type="hidden" value="">
+</div>
+<script type="text/javascript">
+[postback script]
+</script>
+<script src="[resource]" type="text/javascript">
+</script>
+<script src="[resource]" type="text/javascript">
+</script>
+<script src="[resource]" type="text/javascript">
+</script>
+<div class="aspNetHidden">
+</div>
+<input aria-label="Toggle navigation" class="nav-toggle" id="navToggle" type="checkbox">
+<aside class="sidebar">
+<a class="brand" href="../Default.aspx" id="lnkBrand">
+<i class="fa-solid fa-layer-group">
+</i>
+<span>
+Classic Admin
+</span>
+</a>
+<nav class="nav">
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-cube">
+</i>
+Standard
+</h2>
+<ul>
+<li>
+<a href="/Standard/Buttons.aspx" id="rptSections_rptPages_0_lnkPage_0">
+Buttons and links
+</a>
+</li>
+<li>
+<a href="/Standard/TextInputs.aspx" id="rptSections_rptPages_0_lnkPage_1">
+Text and labels
+</a>
+</li>
+<li>
+<a href="/Standard/Lists.aspx" id="rptSections_rptPages_0_lnkPage_2">
+Lists and choices
+</a>
+</li>
+<li>
+<a href="/Standard/Containers.aspx" id="rptSections_rptPages_0_lnkPage_3">
+Containers
+</a>
+</li>
+<li>
+<a href="/Standard/Media.aspx" id="rptSections_rptPages_0_lnkPage_4">
+Images and content
+</a>
+</li>
+<li>
+<a href="/Standard/CalendarDemo.aspx" id="rptSections_rptPages_0_lnkPage_5">
+Calendar
+</a>
+</li>
+<li>
+<a href="/Standard/WizardDemo.aspx" id="rptSections_rptPages_0_lnkPage_6">
+Wizard
+</a>
+</li>
+<li>
+<a href="/Standard/Upload.aspx" id="rptSections_rptPages_0_lnkPage_7">
+File upload
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-table">
+</i>
+Data
+</h2>
+<ul>
+<li>
+<a href="/Data/Grid.aspx" id="rptSections_rptPages_1_lnkPage_0">
+GridView
+</a>
+</li>
+<li>
+<a href="/Data/Records.aspx" id="rptSections_rptPages_1_lnkPage_1">
+DetailsView and FormView
+</a>
+</li>
+<li>
+<a href="/Data/Repeaters.aspx" id="rptSections_rptPages_1_lnkPage_2">
+Repeater and DataList
+</a>
+</li>
+<li>
+<a href="/Data/Listing.aspx" id="rptSections_rptPages_1_lnkPage_3">
+ListView and DataPager
+</a>
+</li>
+<li>
+<a href="/Data/Legacy.aspx" id="rptSections_rptPages_1_lnkPage_4">
+DataGrid
+</a>
+</li>
+<li>
+<a href="/Data/Sources.aspx" id="rptSections_rptPages_1_lnkPage_5">
+Data sources
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-circle-check">
+</i>
+Validation
+</h2>
+<ul>
+<li>
+<a href="/Validation/Validators.aspx" id="rptSections_rptPages_2_lnkPage_0">
+Validators
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-compass">
+</i>
+Navigation
+</h2>
+<ul>
+<li>
+<a class="active" href="/Navigation/Menus.aspx" id="rptSections_rptPages_3_lnkPage_0">
+Menu and SiteMapPath
+</a>
+</li>
+<li>
+<a href="/Navigation/Trees.aspx" id="rptSections_rptPages_3_lnkPage_1">
+TreeView
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-user-lock">
+</i>
+Login
+</h2>
+<ul>
+<li>
+<a href="/Account/Login.aspx" id="rptSections_rptPages_4_lnkPage_0">
+Login
+</a>
+</li>
+<li>
+<a href="/Account/Status.aspx" id="rptSections_rptPages_4_lnkPage_1">
+Login status
+</a>
+</li>
+<li>
+<a href="/Account/Register.aspx" id="rptSections_rptPages_4_lnkPage_2">
+Register
+</a>
+</li>
+<li>
+<a href="/Account/Password.aspx" id="rptSections_rptPages_4_lnkPage_3">
+Change password
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-arrows-rotate">
+</i>
+AJAX
+</h2>
+<ul>
+<li>
+<a href="/Ajax/Panels.aspx" id="rptSections_rptPages_5_lnkPage_0">
+UpdatePanel
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-code">
+</i>
+HTML controls
+</h2>
+<ul>
+<li>
+<a href="/Html/HtmlControls.aspx" id="rptSections_rptPages_6_lnkPage_0">
+HTML server controls
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-table-cells-large">
+</i>
+Web Parts
+</h2>
+<ul>
+<li>
+<a href="/Portal/Parts.aspx" id="rptSections_rptPages_7_lnkPage_0">
+Web Parts
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-gears">
+</i>
+Framework
+</h2>
+<ul>
+<li>
+<a href="/Framework/Composition.aspx" id="rptSections_rptPages_8_lnkPage_0">
+Composition
+</a>
+</li>
+<li>
+<a href="/Framework/State.aspx" id="rptSections_rptPages_8_lnkPage_1">
+State
+</a>
+</li>
+<li>
+<a href="/Framework/Lifecycle.aspx" id="rptSections_rptPages_8_lnkPage_2">
+Page lifecycle
+</a>
+</li>
+<li>
+<a href="/Framework/Expressions.aspx" id="rptSections_rptPages_8_lnkPage_3">
+Inline expressions
+</a>
+</li>
+<li>
+<a href="/Framework/Runtime.aspx" id="rptSections_rptPages_8_lnkPage_4">
+Runtime services
+</a>
+</li>
+</ul>
+</div>
+</nav>
+</aside>
+<div class="shell">
+<header class="topbar">
+<label class="nav-button" for="navToggle">
+<i class="fa-solid fa-bars">
+</i>
+</label>
+<span class="crumbs" id="smpCrumbs">
+<a href="#smpCrumbs_SkipLink" style="height:1px;left:-10000px;overflow:hidden;position:absolute;top:auto;width:1px">
+Skip Navigation Links
+</a>
+<span>
+<a href="/Default.aspx" title="A working tour of every classic ASP.NET Web Forms control.">
+Dashboard
+</a>
+</span>
+<span>
+/
+</span>
+<span>
+<a>
+Navigation
+</a>
+</span>
+<span>
+/
+</span>
+<span>
+Menu and SiteMapPath
+</span>
+<a id="smpCrumbs_SkipLink">
+</a>
+</span>
+<div class="user">
+<i class="fa-regular fa-circle-user">
+</i>
+<span>
+Guest
+</span>
+<a href="javascript:__doPostBack('ctl00$lsUser$ctl02','')" id="lsUser">
+Sign in
+</a>
+</div>
+</header>
+<main class="content">
+<div class="page-head">
+<h1>
+Menu and SiteMapPath
+</h1>
+<span class="lede" id="lblDescription">
+Static and dynamic menus, and breadcrumb trails.
+</span>
+</div>
+<div class="cols">
+<div class="card">
+<h2>
+<i class="fa-solid fa-bars">
+</i>
+Horizontal menu
+</h2>
+<a href="#MainContent_mnuActions_SkipLink" style="height:1px;left:-10000px;overflow:hidden;position:absolute;top:auto;width:1px">
+Skip Navigation Links
+</a>
+<div class="menu" id="MainContent_mnuActions">
+<ul class="level1">
+<li>
+<a class="level1" href="#" onclick="__doPostBack('ctl00$MainContent$mnuActions','file')">
+File
+</a>
+<ul class="level2">
+<li>
+<a class="level2" href="#" onclick="__doPostBack('ctl00$MainContent$mnuActions','file\\new')" title="Create">
+New
+</a>
+</li>
+<li>
+<a class="popout-dynamic level2" href="#" onclick="__doPostBack('ctl00$MainContent$mnuActions','file\\open')">
+Open
+</a>
+<ul class="level3">
+<li>
+<a class="level3 selected" href="#" onclick="__doPostBack('ctl00$MainContent$mnuActions','file\\open\\recent')">
+Recent
+</a>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li>
+<a class="level1" href="../Default.aspx">
+Home
+</a>
+</li>
+<li>
+<a class="level1" href="#" onclick="__doPostBack('ctl00$MainContent$mnuActions','help')">
+Help
+</a>
+</li>
+<li>
+<a class="level1 aspNetDisabled">
+Off
+</a>
+</li>
+</ul>
+</div>
+<a id="MainContent_mnuActions_SkipLink">
+</a>
+<span class="result" id="MainContent_lblMenu">
+Clicked Recent at file/open/recent, depth 2
+</span>
+</div>
+<div class="card">
+<h2>
+<i class="fa-solid fa-sitemap">
+</i>
+Site map menu
+</h2>
+<a href="#MainContent_mnuSite_SkipLink" style="height:1px;left:-10000px;overflow:hidden;position:absolute;top:auto;width:1px">
+Skip Navigation Links
+</a>
+<div class="menu" id="MainContent_mnuSite">
+<ul class="level1">
+<li>
+<a class="popout level1">
+Standard
+</a>
+<ul class="level2">
+<li>
+<a class="level2" href="/Standard/Buttons.aspx" title="Button, LinkButton, ImageButton and HyperLink, with click and command events.">
+Buttons and links
+</a>
+</li>
+<li>
+<a class="level2" href="/Standard/TextInputs.aspx" title="TextBox in every mode, Label, Literal, Localize and HiddenField.">
+Text and labels
+</a>
+</li>
+<li>
+<a class="level2" href="/Standard/Lists.aspx" title="DropDownList, ListBox, CheckBoxList, RadioButtonList, BulletedList, CheckBox and RadioButton.">
+Lists and choices
+</a>
+</li>
+<li>
+<a class="level2" href="/Standard/Containers.aspx" title="Panel, PlaceHolder, MultiView, View, Table and controls created in code.">
+Containers
+</a>
+</li>
+<li>
+<a class="level2" href="/Standard/Media.aspx" title="Image, ImageMap, AdRotator, Xml and Substitution.">
+Images and content
+</a>
+</li>
+<li>
+<a class="level2" href="/Standard/CalendarDemo.aspx" title="Date selection, month navigation and per-day rendering.">
+Calendar
+</a>
+</li>
+<li>
+<a class="level2" href="/Standard/WizardDemo.aspx" title="Multi-step forms with a sidebar and a completion step.">
+Wizard
+</a>
+</li>
+<li>
+<a class="level2" href="/Standard/Upload.aspx" title="FileUpload with multipart form posts.">
+File upload
+</a>
+</li>
+</ul>
+</li>
+<li>
+<a class="popout level1">
+Data
+</a>
+<ul class="level2">
+<li>
+<a class="level2" href="/Data/Grid.aspx" title="Paging, sorting, selecting, editing and deleting through an ObjectDataSource.">
+GridView
+</a>
+</li>
+<li>
+<a class="level2" href="/Data/Records.aspx" title="Single-record display, edit and insert.">
+DetailsView and FormView
+</a>
+</li>
+<li>
+<a class="level2" href="/Data/Repeaters.aspx" title="Template-driven lists with item events.">
+Repeater and DataList
+</a>
+</li>
+<li>
+<a class="level2" href="/Data/Listing.aspx" title="Layout templates, groups and external paging.">
+ListView and DataPager
+</a>
+</li>
+<li>
+<a class="level2" href="/Data/Legacy.aspx" title="The original 1.x grid with every column type.">
+DataGrid
+</a>
+</li>
+<li>
+<a class="level2" href="/Data/Sources.aspx" title="SqlDataSource, XmlDataSource, ObjectDataSource parameters and SiteMapDataSource.">
+Data sources
+</a>
+</li>
+</ul>
+</li>
+<li>
+<a class="popout level1">
+Validation
+</a>
+<ul class="level2">
+<li>
+<a class="level2" href="/Validation/Validators.aspx" title="All validators, validation groups and ValidationSummary.">
+Validators
+</a>
+</li>
+</ul>
+</li>
+<li>
+<a class="popout level1">
+Navigation
+</a>
+<ul class="level2">
+<li>
+<a class="level2 selected" href="/Navigation/Menus.aspx" title="Static and dynamic menus, and breadcrumb trails.">
+Menu and SiteMapPath
+</a>
+</li>
+<li>
+<a class="level2" href="/Navigation/Trees.aspx" title="Expandable, checkable and data-bound trees.">
+TreeView
+</a>
+</li>
+</ul>
+</li>
+<li>
+<a class="popout level1">
+Login
+</a>
+<ul class="level2">
+<li>
+<a class="level2" href="/Account/Login.aspx" title="Forms authentication with the Login and PasswordRecovery controls.">
+Login
+</a>
+</li>
+<li>
+<a class="level2" href="/Account/Status.aspx" title="LoginView, LoginName and LoginStatus.">
+Login status
+</a>
+</li>
+<li>
+<a class="level2" href="/Account/Register.aspx" title="CreateUserWizard backed by a custom membership provider.">
+Register
+</a>
+</li>
+<li>
+<a class="level2" href="/Account/Password.aspx" title="The ChangePassword control.">
+Change password
+</a>
+</li>
+</ul>
+</li>
+<li>
+<a class="popout level1">
+AJAX
+</a>
+<ul class="level2">
+<li>
+<a class="level2" href="/Ajax/Panels.aspx" title="ScriptManager, UpdatePanel, UpdateProgress and Timer.">
+UpdatePanel
+</a>
+</li>
+</ul>
+</li>
+<li>
+<a class="popout level1">
+HTML controls
+</a>
+<ul class="level2">
+<li>
+<a class="level2" href="/Html/HtmlControls.aspx" title="Plain HTML elements that run on the server.">
+HTML server controls
+</a>
+</li>
+</ul>
+</li>
+<li>
+<a class="popout level1">
+Web Parts
+</a>
+<ul class="level2">
+<li>
+<a class="level2" href="/Portal/Parts.aspx" title="WebPartManager, WebPartZone and generic web parts.">
+Web Parts
+</a>
+</li>
+</ul>
+</li>
+<li>
+<a class="popout level1">
+Framework
+</a>
+<ul class="level2">
+<li>
+<a class="level2" href="/Framework/Composition.aspx" title="User controls, custom server controls, templates and nested master pages.">
+Composition
+</a>
+</li>
+<li>
+<a class="level2" href="/Framework/State.aspx" title="ViewState, ControlState, Session, Application, Cache, cookies and query string.">
+State
+</a>
+</li>
+<li>
+<a class="level2" href="/Framework/Lifecycle.aspx" title="The order of page and control events.">
+Page lifecycle
+</a>
+</li>
+<li>
+<a class="level2" href="/Framework/Expressions.aspx" title="Code blocks, encoded output, data binding and expression builders.">
+Inline expressions
+</a>
+</li>
+<li>
+<a class="level2" href="/Framework/Runtime.aspx" title="Request, Response, Server, configuration and base class library calls.">
+Runtime services
+</a>
+</li>
+</ul>
+</li>
+</ul>
+</div>
+<a id="MainContent_mnuSite_SkipLink">
+</a>
+</div>
+<div class="card">
+<h2>
+<i class="fa-solid fa-table">
+</i>
+Table rendering
+</h2>
+<a href="#MainContent_mnuTable_SkipLink" style="height:1px;left:-10000px;overflow:hidden;position:absolute;top:auto;width:1px">
+Skip Navigation Links
+</a>
+<table border="0" cellpadding="0" cellspacing="0" class="MainContent_mnuTable_2" id="MainContent_mnuTable">
+<tr id="MainContent_mnuTablen0" onkeyup="Menu_Key(event)" onmouseout="Menu_Unhover(this)" onmouseover="Menu_HoverStatic(this)">
+<td>
+<table border="0" cellpadding="0" cellspacing="0" width="100%">
+<tr>
+<td style="white-space:nowrap;width:100%">
+<a class="MainContent_mnuTable_1" href="javascript:__doPostBack('ctl00$MainContent$mnuTable','Alpha')">
+Alpha
+</a>
+</td>
+</tr>
+</table>
+</td>
+</tr>
+<tr id="MainContent_mnuTablen1" onkeyup="Menu_Key(event)" onmouseout="Menu_Unhover(this)" onmouseover="Menu_HoverStatic(this)">
+<td>
+<table border="0" cellpadding="0" cellspacing="0" width="100%">
+<tr>
+<td style="white-space:nowrap;width:100%">
+<a class="MainContent_mnuTable_1" href="javascript:__doPostBack('ctl00$MainContent$mnuTable','Beta')">
+Beta
+</a>
+</td>
+<td style="width:0">
+<img alt="Expand Beta" src="[resource]" style="border-style:none;vertical-align:middle">
+</td>
+</tr>
+</table>
+</td>
+</tr>
+</table>
+<div class="MainContent_mnuTable_0" id="MainContent_mnuTablen1Items">
+<table border="0" cellpadding="0" cellspacing="0">
+<tr id="MainContent_mnuTablen2" onkeyup="Menu_Key(event)" onmouseout="Menu_Unhover(this)" onmouseover="Menu_HoverDynamic(this)">
+<td>
+<table border="0" cellpadding="0" cellspacing="0" width="100%">
+<tr>
+<td style="white-space:nowrap;width:100%">
+<a class="MainContent_mnuTable_1" href="javascript:__doPostBack('ctl00$MainContent$mnuTable','Beta\\Gamma')">
+Gamma
+</a>
+</td>
+</tr>
+</table>
+</td>
+</tr>
+</table>
+<div class="MainContent_mnuTable_0" id="MainContent_mnuTablen1ItemsUp" onmouseout="PopOut_Stop(this)" onmouseover="PopOut_Up(this)" style="text-align:center">
+<img alt="Scroll up" src="[resource]">
+</div>
+<div class="MainContent_mnuTable_0" id="MainContent_mnuTablen1ItemsDn" onmouseout="PopOut_Stop(this)" onmouseover="PopOut_Down(this)" style="text-align:center">
+<img alt="Scroll down" src="[resource]">
+</div>
+</div>
+<a id="MainContent_mnuTable_SkipLink">
+</a>
+</div>
+<div class="card">
+<h2>
+<i class="fa-solid fa-route">
+</i>
+SiteMapPath
+</h2>
+<p>
+<span id="MainContent_smpDefault">
+<a href="#MainContent_smpDefault_SkipLink" style="height:1px;left:-10000px;overflow:hidden;position:absolute;top:auto;width:1px">
+Skip Navigation Links
+</a>
+<span>
+<a href="/Default.aspx" title="A working tour of every classic ASP.NET Web Forms control.">
+Dashboard
+</a>
+</span>
+<span>
+>
+</span>
+<span>
+<a>
+Navigation
+</a>
+</span>
+<span>
+>
+</span>
+<span>
+Menu and SiteMapPath
+</span>
+<a id="MainContent_smpDefault_SkipLink">
+</a>
+</span>
+</p>
+<p>
+<span id="MainContent_smpStyled">
+<a href="#MainContent_smpStyled_SkipLink" style="height:1px;left:-10000px;overflow:hidden;position:absolute;top:auto;width:1px">
+Skip Navigation Links
+</a>
+<span>
+<strong>
+Menu and SiteMapPath
+</strong>
+</span>
+<span>
+<i class="fa-solid fa-angle-left">
+</i>
+</span>
+<span>
+<a>
+Navigation
+</a>
+</span>
+<a id="MainContent_smpStyled_SkipLink">
+</a>
+</span>
+</p>
+</div>
+</div>
+</main>
+<footer class="foot">
+Classic ASP.NET Web Forms reference application
+</footer>
+</div>
+<script type="text/javascript">
+new Sys.WebForms.Menu({ element: 'MainContent_mnuActions', disappearAfter: 500, orientation: 'horizontal', tabIndex: 0, disabled: false }
+);
+new Sys.WebForms.Menu({ element: 'MainContent_mnuSite', disappearAfter: 500, orientation: 'vertical', tabIndex: 0, disabled: false }
+);
+</script>
+</form>
+</body>
+</html>

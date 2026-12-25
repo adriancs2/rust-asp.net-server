@@ -1,0 +1,6 @@
+<%@ Master Language="C#" MasterPageFile="~/Site.Master" AutoEventWireup="true" CodeBehind="Section.Master.cs" Inherits="ClassASPNET.SectionMaster" %>
+<asp:Content ID="SectionBody" ContentPlaceHolderID="MainContent" runat="server">
+    <div class="card"><asp:Label ID="lblSection" runat="server" Text="Nested master page" CssClass="tag" /></div>
+    <asp:ContentPlaceHolder ID="MainContent" runat="server" />
+    <asp:ContentPlaceHolder ID="NoteContent" runat="server"><p>Default content from the nested master page.</p></asp:ContentPlaceHolder>
+</asp:Content>

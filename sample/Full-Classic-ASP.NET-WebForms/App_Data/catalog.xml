@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<catalog>
+  <section name="Hardware" code="HW">
+    <item name="Keyboard" price="49" />
+    <item name="Monitor" price="180" />
+  </section>
+  <section name="Software" code="SW">
+    <item name="Editor" price="0" />
+    <item name="Database" price="99" />
+  </section>
+</catalog>

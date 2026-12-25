@@ -1,0 +1,714 @@
+HTTP 200 /Portal/Parts.aspx
+<!doctype>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta content="width=device-width, initial-scale=1" name="viewport">
+<title>
+Web Parts
+</title>
+<link href="../Content/fontawesome/css/all.min.css" rel="stylesheet">
+<link href="../Content/css/admin.css" rel="stylesheet">
+<style type="text/css">
+.MainContent_wpzLeft_0 { border-color:Black;
+border-width:1px;
+border-style:Solid;
+}
+.MainContent_wpzRight_0 { border-color:Black;
+border-width:1px;
+border-style:Solid;
+}
+</style>
+</head>
+<body>
+<form action="./Parts.aspx" id="form1" method="post">
+<div class="aspNetHidden">
+<input id="__WPPS" name="__WPPS" type="hidden" value="s">
+<input id="__EVENTTARGET" name="__EVENTTARGET" type="hidden" value="">
+<input id="__EVENTARGUMENT" name="__EVENTARGUMENT" type="hidden" value="">
+</div>
+<script type="text/javascript">
+[postback script]
+</script>
+<div class="aspNetHidden">
+</div>
+<input aria-label="Toggle navigation" class="nav-toggle" id="navToggle" type="checkbox">
+<aside class="sidebar">
+<a class="brand" href="../Default.aspx" id="lnkBrand">
+<i class="fa-solid fa-layer-group">
+</i>
+<span>
+Classic Admin
+</span>
+</a>
+<nav class="nav">
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-cube">
+</i>
+Standard
+</h2>
+<ul>
+<li>
+<a href="/Standard/Buttons.aspx" id="rptSections_rptPages_0_lnkPage_0">
+Buttons and links
+</a>
+</li>
+<li>
+<a href="/Standard/TextInputs.aspx" id="rptSections_rptPages_0_lnkPage_1">
+Text and labels
+</a>
+</li>
+<li>
+<a href="/Standard/Lists.aspx" id="rptSections_rptPages_0_lnkPage_2">
+Lists and choices
+</a>
+</li>
+<li>
+<a href="/Standard/Containers.aspx" id="rptSections_rptPages_0_lnkPage_3">
+Containers
+</a>
+</li>
+<li>
+<a href="/Standard/Media.aspx" id="rptSections_rptPages_0_lnkPage_4">
+Images and content
+</a>
+</li>
+<li>
+<a href="/Standard/CalendarDemo.aspx" id="rptSections_rptPages_0_lnkPage_5">
+Calendar
+</a>
+</li>
+<li>
+<a href="/Standard/WizardDemo.aspx" id="rptSections_rptPages_0_lnkPage_6">
+Wizard
+</a>
+</li>
+<li>
+<a href="/Standard/Upload.aspx" id="rptSections_rptPages_0_lnkPage_7">
+File upload
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-table">
+</i>
+Data
+</h2>
+<ul>
+<li>
+<a href="/Data/Grid.aspx" id="rptSections_rptPages_1_lnkPage_0">
+GridView
+</a>
+</li>
+<li>
+<a href="/Data/Records.aspx" id="rptSections_rptPages_1_lnkPage_1">
+DetailsView and FormView
+</a>
+</li>
+<li>
+<a href="/Data/Repeaters.aspx" id="rptSections_rptPages_1_lnkPage_2">
+Repeater and DataList
+</a>
+</li>
+<li>
+<a href="/Data/Listing.aspx" id="rptSections_rptPages_1_lnkPage_3">
+ListView and DataPager
+</a>
+</li>
+<li>
+<a href="/Data/Legacy.aspx" id="rptSections_rptPages_1_lnkPage_4">
+DataGrid
+</a>
+</li>
+<li>
+<a href="/Data/Sources.aspx" id="rptSections_rptPages_1_lnkPage_5">
+Data sources
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-circle-check">
+</i>
+Validation
+</h2>
+<ul>
+<li>
+<a href="/Validation/Validators.aspx" id="rptSections_rptPages_2_lnkPage_0">
+Validators
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-compass">
+</i>
+Navigation
+</h2>
+<ul>
+<li>
+<a href="/Navigation/Menus.aspx" id="rptSections_rptPages_3_lnkPage_0">
+Menu and SiteMapPath
+</a>
+</li>
+<li>
+<a href="/Navigation/Trees.aspx" id="rptSections_rptPages_3_lnkPage_1">
+TreeView
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-user-lock">
+</i>
+Login
+</h2>
+<ul>
+<li>
+<a href="/Account/Login.aspx" id="rptSections_rptPages_4_lnkPage_0">
+Login
+</a>
+</li>
+<li>
+<a href="/Account/Status.aspx" id="rptSections_rptPages_4_lnkPage_1">
+Login status
+</a>
+</li>
+<li>
+<a href="/Account/Register.aspx" id="rptSections_rptPages_4_lnkPage_2">
+Register
+</a>
+</li>
+<li>
+<a href="/Account/Password.aspx" id="rptSections_rptPages_4_lnkPage_3">
+Change password
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-arrows-rotate">
+</i>
+AJAX
+</h2>
+<ul>
+<li>
+<a href="/Ajax/Panels.aspx" id="rptSections_rptPages_5_lnkPage_0">
+UpdatePanel
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-code">
+</i>
+HTML controls
+</h2>
+<ul>
+<li>
+<a href="/Html/HtmlControls.aspx" id="rptSections_rptPages_6_lnkPage_0">
+HTML server controls
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-table-cells-large">
+</i>
+Web Parts
+</h2>
+<ul>
+<li>
+<a class="active" href="/Portal/Parts.aspx" id="rptSections_rptPages_7_lnkPage_0">
+Web Parts
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-gears">
+</i>
+Framework
+</h2>
+<ul>
+<li>
+<a href="/Framework/Composition.aspx" id="rptSections_rptPages_8_lnkPage_0">
+Composition
+</a>
+</li>
+<li>
+<a href="/Framework/State.aspx" id="rptSections_rptPages_8_lnkPage_1">
+State
+</a>
+</li>
+<li>
+<a href="/Framework/Lifecycle.aspx" id="rptSections_rptPages_8_lnkPage_2">
+Page lifecycle
+</a>
+</li>
+<li>
+<a href="/Framework/Expressions.aspx" id="rptSections_rptPages_8_lnkPage_3">
+Inline expressions
+</a>
+</li>
+<li>
+<a href="/Framework/Runtime.aspx" id="rptSections_rptPages_8_lnkPage_4">
+Runtime services
+</a>
+</li>
+</ul>
+</div>
+</nav>
+</aside>
+<div class="shell">
+<header class="topbar">
+<label class="nav-button" for="navToggle">
+<i class="fa-solid fa-bars">
+</i>
+</label>
+<span class="crumbs" id="smpCrumbs">
+<a href="#smpCrumbs_SkipLink" style="height:1px;left:-10000px;overflow:hidden;position:absolute;top:auto;width:1px">
+Skip Navigation Links
+</a>
+<span>
+<a href="/Default.aspx" title="A working tour of every classic ASP.NET Web Forms control.">
+Dashboard
+</a>
+</span>
+<span>
+/
+</span>
+<span>
+<a>
+Web Parts
+</a>
+</span>
+<span>
+/
+</span>
+<span>
+Web Parts
+</span>
+<a id="smpCrumbs_SkipLink">
+</a>
+</span>
+<div class="user">
+<i class="fa-regular fa-circle-user">
+</i>
+<span>
+Guest
+</span>
+<a href="javascript:__doPostBack('ctl00$lsUser$ctl02','')" id="lsUser">
+Sign in
+</a>
+</div>
+</header>
+<main class="content">
+<div class="page-head">
+<h1>
+Web Parts
+</h1>
+<span class="lede" id="lblDescription">
+WebPartManager, WebPartZone and generic web parts.
+</span>
+</div>
+<div class="cols">
+<table border="0" cellpadding="0" cellspacing="0" class="zone" id="MainContent_wpzLeft">
+<tr>
+<td style="height:100%">
+<table border="0" cellpadding="2" cellspacing="0" style="height:100%;width:100%">
+<tr>
+<td>
+<table border="0" cellpadding="2" cellspacing="0" class="MainContent_wpzLeft_0" style="width:100%">
+<tr>
+<td>
+<table border="0" cellpadding="0" cellspacing="0" style="width:100%">
+<tr>
+<td style="white-space:nowrap;width:100%">
+<span title="News">
+News
+</span>
+</td>
+</tr>
+</table>
+</td>
+</tr>
+<tr>
+<td style="padding:5px">
+<span id="MainContent_wpmMain_gwplblNews_lblNews">
+Release 4.8 is available.
+</span>
+</td>
+</tr>
+</table>
+</td>
+</tr>
+<tr>
+<td>
+<table border="0" cellpadding="2" cellspacing="0" class="MainContent_wpzLeft_0" style="width:100%">
+<tr>
+<td>
+<table border="0" cellpadding="0" cellspacing="0" style="width:100%">
+<tr>
+<td style="white-space:nowrap;width:100%">
+<span title="Schedule">
+Schedule
+</span>
+</td>
+</tr>
+</table>
+</td>
+</tr>
+<tr>
+<td style="padding:5px">
+<table cellpadding="2" cellspacing="0" id="MainContent_wpmMain_gwpcalPart_calPart" style="border-collapse:collapse;border-style:solid;border-width:1px" title="Calendar">
+<tr>
+<td colspan="7" style="background-color:silver">
+<table cellspacing="0" style="border-collapse:collapse;width:100%">
+<tr>
+<td style="width:15%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','V9252')" style="color:black" title="Go to the previous month">
+<
+</a>
+</td>
+<td align="center" style="width:70%">
+June 2025
+</td>
+<td align="right" style="width:15%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','V9313')" style="color:black" title="Go to the next month">
+>
+</a>
+</td>
+</tr>
+</table>
+</td>
+</tr>
+<tr>
+<th abbr="Sunday" align="center" scope="col">
+Sun
+</th>
+<th abbr="Monday" align="center" scope="col">
+Mon
+</th>
+<th abbr="Tuesday" align="center" scope="col">
+Tue
+</th>
+<th abbr="Wednesday" align="center" scope="col">
+Wed
+</th>
+<th abbr="Thursday" align="center" scope="col">
+Thu
+</th>
+<th abbr="Friday" align="center" scope="col">
+Fri
+</th>
+<th abbr="Saturday" align="center" scope="col">
+Sat
+</th>
+</tr>
+<tr>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9276')" style="color:black" title="May 25">
+25
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9277')" style="color:black" title="May 26">
+26
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9278')" style="color:black" title="May 27">
+27
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9279')" style="color:black" title="May 28">
+28
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9280')" style="color:black" title="May 29">
+29
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9281')" style="color:black" title="May 30">
+30
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9282')" style="color:black" title="May 31">
+31
+</a>
+</td>
+</tr>
+<tr>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9283')" style="color:black" title="June 1">
+1
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9284')" style="color:black" title="June 2">
+2
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9285')" style="color:black" title="June 3">
+3
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9286')" style="color:black" title="June 4">
+4
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9287')" style="color:black" title="June 5">
+5
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9288')" style="color:black" title="June 6">
+6
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9289')" style="color:black" title="June 7">
+7
+</a>
+</td>
+</tr>
+<tr>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9290')" style="color:black" title="June 8">
+8
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9291')" style="color:black" title="June 9">
+9
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9292')" style="color:black" title="June 10">
+10
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9293')" style="color:black" title="June 11">
+11
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9294')" style="color:black" title="June 12">
+12
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9295')" style="color:black" title="June 13">
+13
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9296')" style="color:black" title="June 14">
+14
+</a>
+</td>
+</tr>
+<tr>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9297')" style="color:black" title="June 15">
+15
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9298')" style="color:black" title="June 16">
+16
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9299')" style="color:black" title="June 17">
+17
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9300')" style="color:black" title="June 18">
+18
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9301')" style="color:black" title="June 19">
+19
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9302')" style="color:black" title="June 20">
+20
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9303')" style="color:black" title="June 21">
+21
+</a>
+</td>
+</tr>
+<tr>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9304')" style="color:black" title="June 22">
+22
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9305')" style="color:black" title="June 23">
+23
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9306')" style="color:black" title="June 24">
+24
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9307')" style="color:black" title="June 25">
+25
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9308')" style="color:black" title="June 26">
+26
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9309')" style="color:black" title="June 27">
+27
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9310')" style="color:black" title="June 28">
+28
+</a>
+</td>
+</tr>
+<tr>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9311')" style="color:black" title="June 29">
+29
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9312')" style="color:black" title="June 30">
+30
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9313')" style="color:black" title="July 1">
+1
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9314')" style="color:black" title="July 2">
+2
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9315')" style="color:black" title="July 3">
+3
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9316')" style="color:black" title="July 4">
+4
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$wpmMain$gwpcalPart$calPart','9317')" style="color:black" title="July 5">
+5
+</a>
+</td>
+</tr>
+</table>
+</td>
+</tr>
+</table>
+</td>
+</tr>
+<tr>
+<td style="height:100%;padding:0">
+</td>
+</tr>
+</table>
+</td>
+</tr>
+</table>
+<table border="0" cellpadding="0" cellspacing="0" class="zone" id="MainContent_wpzRight">
+<tr>
+<td style="height:100%">
+<table border="0" cellpadding="2" cellspacing="0" style="height:100%;width:100%">
+<tr>
+<td>
+<table border="0" cellpadding="2" cellspacing="0" class="MainContent_wpzRight_0" style="width:100%">
+<tr>
+<td>
+<table border="0" cellpadding="0" cellspacing="0" style="width:100%">
+<tr>
+<td style="white-space:nowrap;width:100%">
+<span title="Links">
+Links
+</span>
+</td>
+</tr>
+</table>
+</td>
+</tr>
+<tr>
+<td style="padding:5px">
+<ul id="MainContent_wpmMain_gwpblLinks_blLinks">
+<li>
+First
+</li>
+<li>
+Second
+</li>
+</ul>
+</td>
+</tr>
+</table>
+</td>
+</tr>
+<tr>
+<td style="height:100%;padding:0">
+</td>
+</tr>
+</table>
+</td>
+</tr>
+</table>
+</div>
+<div class="card">
+<span class="result" id="MainContent_lblParts">
+Mode Browse; parts 3; zones 2; first 'News'
+</span>
+</div>
+</main>
+<footer class="foot">
+Classic ASP.NET Web Forms reference application
+</footer>
+</div>
+<script type="text/javascript">
+[web parts messages]
+</script>
+</form>
+</body>
+</html>

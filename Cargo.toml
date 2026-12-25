@@ -1,0 +1,15 @@
+[package]
+name = "rust-aspnet-server"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+base64 = "0.22"
+hmac = "0.12"
+pbkdf2 = "0.12"
+rand = "0.8"
+regex = "1"
+rusqlite = { version = "0.32", features = ["bundled", "column_decltype"] }
+rusthttp = { path = "../rusthttp" }
+serde_json = "1"
+sha2 = "0.10"

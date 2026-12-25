@@ -1,0 +1,2 @@
+HTTP 500 /Standard/TextInputs.aspx
+Error: A potentially dangerous Request.Form value was detected from the client (ctl00$MainContent$txtName="Ann <b> & Co")

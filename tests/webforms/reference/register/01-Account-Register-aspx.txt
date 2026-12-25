@@ -1,0 +1,506 @@
+HTTP 200 /Account/Register.aspx
+<!doctype>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta content="width=device-width, initial-scale=1" name="viewport">
+<title>
+Register
+</title>
+<link href="../Content/fontawesome/css/all.min.css" rel="stylesheet">
+<link href="../Content/css/admin.css" rel="stylesheet">
+</head>
+<body>
+<form action="./Register.aspx" id="form1" method="post" onsubmit="javascript:return WebForm_OnSubmit();">
+<div class="aspNetHidden">
+<input id="__EVENTTARGET" name="__EVENTTARGET" type="hidden" value="">
+<input id="__EVENTARGUMENT" name="__EVENTARGUMENT" type="hidden" value="">
+</div>
+<script type="text/javascript">
+[postback script]
+</script>
+<script src="[resource]" type="text/javascript">
+</script>
+<script src="[resource]" type="text/javascript">
+function WebForm_OnSubmit() { if (typeof(ValidatorOnSubmit) == "function" && ValidatorOnSubmit() == false) return false;
+return true;
+}
+</script>
+<div class="aspNetHidden">
+</div>
+<input aria-label="Toggle navigation" class="nav-toggle" id="navToggle" type="checkbox">
+<aside class="sidebar">
+<a class="brand" href="../Default.aspx" id="lnkBrand">
+<i class="fa-solid fa-layer-group">
+</i>
+<span>
+Classic Admin
+</span>
+</a>
+<nav class="nav">
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-cube">
+</i>
+Standard
+</h2>
+<ul>
+<li>
+<a href="/Standard/Buttons.aspx" id="rptSections_rptPages_0_lnkPage_0">
+Buttons and links
+</a>
+</li>
+<li>
+<a href="/Standard/TextInputs.aspx" id="rptSections_rptPages_0_lnkPage_1">
+Text and labels
+</a>
+</li>
+<li>
+<a href="/Standard/Lists.aspx" id="rptSections_rptPages_0_lnkPage_2">
+Lists and choices
+</a>
+</li>
+<li>
+<a href="/Standard/Containers.aspx" id="rptSections_rptPages_0_lnkPage_3">
+Containers
+</a>
+</li>
+<li>
+<a href="/Standard/Media.aspx" id="rptSections_rptPages_0_lnkPage_4">
+Images and content
+</a>
+</li>
+<li>
+<a href="/Standard/CalendarDemo.aspx" id="rptSections_rptPages_0_lnkPage_5">
+Calendar
+</a>
+</li>
+<li>
+<a href="/Standard/WizardDemo.aspx" id="rptSections_rptPages_0_lnkPage_6">
+Wizard
+</a>
+</li>
+<li>
+<a href="/Standard/Upload.aspx" id="rptSections_rptPages_0_lnkPage_7">
+File upload
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-table">
+</i>
+Data
+</h2>
+<ul>
+<li>
+<a href="/Data/Grid.aspx" id="rptSections_rptPages_1_lnkPage_0">
+GridView
+</a>
+</li>
+<li>
+<a href="/Data/Records.aspx" id="rptSections_rptPages_1_lnkPage_1">
+DetailsView and FormView
+</a>
+</li>
+<li>
+<a href="/Data/Repeaters.aspx" id="rptSections_rptPages_1_lnkPage_2">
+Repeater and DataList
+</a>
+</li>
+<li>
+<a href="/Data/Listing.aspx" id="rptSections_rptPages_1_lnkPage_3">
+ListView and DataPager
+</a>
+</li>
+<li>
+<a href="/Data/Legacy.aspx" id="rptSections_rptPages_1_lnkPage_4">
+DataGrid
+</a>
+</li>
+<li>
+<a href="/Data/Sources.aspx" id="rptSections_rptPages_1_lnkPage_5">
+Data sources
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-circle-check">
+</i>
+Validation
+</h2>
+<ul>
+<li>
+<a href="/Validation/Validators.aspx" id="rptSections_rptPages_2_lnkPage_0">
+Validators
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-compass">
+</i>
+Navigation
+</h2>
+<ul>
+<li>
+<a href="/Navigation/Menus.aspx" id="rptSections_rptPages_3_lnkPage_0">
+Menu and SiteMapPath
+</a>
+</li>
+<li>
+<a href="/Navigation/Trees.aspx" id="rptSections_rptPages_3_lnkPage_1">
+TreeView
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-user-lock">
+</i>
+Login
+</h2>
+<ul>
+<li>
+<a href="/Account/Login.aspx" id="rptSections_rptPages_4_lnkPage_0">
+Login
+</a>
+</li>
+<li>
+<a href="/Account/Status.aspx" id="rptSections_rptPages_4_lnkPage_1">
+Login status
+</a>
+</li>
+<li>
+<a class="active" href="/Account/Register.aspx" id="rptSections_rptPages_4_lnkPage_2">
+Register
+</a>
+</li>
+<li>
+<a href="/Account/Password.aspx" id="rptSections_rptPages_4_lnkPage_3">
+Change password
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-arrows-rotate">
+</i>
+AJAX
+</h2>
+<ul>
+<li>
+<a href="/Ajax/Panels.aspx" id="rptSections_rptPages_5_lnkPage_0">
+UpdatePanel
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-code">
+</i>
+HTML controls
+</h2>
+<ul>
+<li>
+<a href="/Html/HtmlControls.aspx" id="rptSections_rptPages_6_lnkPage_0">
+HTML server controls
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-table-cells-large">
+</i>
+Web Parts
+</h2>
+<ul>
+<li>
+<a href="/Portal/Parts.aspx" id="rptSections_rptPages_7_lnkPage_0">
+Web Parts
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-gears">
+</i>
+Framework
+</h2>
+<ul>
+<li>
+<a href="/Framework/Composition.aspx" id="rptSections_rptPages_8_lnkPage_0">
+Composition
+</a>
+</li>
+<li>
+<a href="/Framework/State.aspx" id="rptSections_rptPages_8_lnkPage_1">
+State
+</a>
+</li>
+<li>
+<a href="/Framework/Lifecycle.aspx" id="rptSections_rptPages_8_lnkPage_2">
+Page lifecycle
+</a>
+</li>
+<li>
+<a href="/Framework/Expressions.aspx" id="rptSections_rptPages_8_lnkPage_3">
+Inline expressions
+</a>
+</li>
+<li>
+<a href="/Framework/Runtime.aspx" id="rptSections_rptPages_8_lnkPage_4">
+Runtime services
+</a>
+</li>
+</ul>
+</div>
+</nav>
+</aside>
+<div class="shell">
+<header class="topbar">
+<label class="nav-button" for="navToggle">
+<i class="fa-solid fa-bars">
+</i>
+</label>
+<span class="crumbs" id="smpCrumbs">
+<a href="#smpCrumbs_SkipLink" style="height:1px;left:-10000px;overflow:hidden;position:absolute;top:auto;width:1px">
+Skip Navigation Links
+</a>
+<span>
+<a href="/Default.aspx" title="A working tour of every classic ASP.NET Web Forms control.">
+Dashboard
+</a>
+</span>
+<span>
+/
+</span>
+<span>
+<a>
+Login
+</a>
+</span>
+<span>
+/
+</span>
+<span>
+Register
+</span>
+<a id="smpCrumbs_SkipLink">
+</a>
+</span>
+<div class="user">
+<i class="fa-regular fa-circle-user">
+</i>
+<span>
+Guest
+</span>
+<a href="javascript:__doPostBack('ctl00$lsUser$ctl02','')" id="lsUser">
+Sign in
+</a>
+</div>
+</header>
+<main class="content">
+<div class="page-head">
+<h1>
+Register
+</h1>
+<span class="lede" id="lblDescription">
+CreateUserWizard backed by a custom membership provider.
+</span>
+</div>
+<div class="card">
+<table cellpadding="0" cellspacing="0" id="MainContent_ctlRegister" style="border-collapse:collapse">
+<tr style="height:100%">
+<td>
+<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;height:100%;width:100%">
+<tr>
+<td style="height:100%;width:100%">
+<table style="height:100%;width:100%">
+<tr>
+<td align="center" colspan="2">
+Create an account
+</td>
+</tr>
+<tr>
+<td align="right">
+<label for="MainContent_ctlRegister_CreateUserStepContainer_UserName">
+User Name:
+</label>
+</td>
+<td>
+<input id="MainContent_ctlRegister_CreateUserStepContainer_UserName" name="ctl00$MainContent$ctlRegister$CreateUserStepContainer$UserName" type="text">
+<span id="MainContent_ctlRegister_CreateUserStepContainer_UserNameRequired" style="visibility:hidden" title="User Name is required.">
+*
+</span>
+</td>
+</tr>
+<tr>
+<td align="right">
+<label for="MainContent_ctlRegister_CreateUserStepContainer_Password">
+Password:
+</label>
+</td>
+<td>
+<input id="MainContent_ctlRegister_CreateUserStepContainer_Password" name="ctl00$MainContent$ctlRegister$CreateUserStepContainer$Password" type="password">
+<span id="MainContent_ctlRegister_CreateUserStepContainer_PasswordRequired" style="visibility:hidden" title="Password is required.">
+*
+</span>
+</td>
+</tr>
+<tr>
+<td align="right">
+<label for="MainContent_ctlRegister_CreateUserStepContainer_ConfirmPassword">
+Confirm Password:
+</label>
+</td>
+<td>
+<input id="MainContent_ctlRegister_CreateUserStepContainer_ConfirmPassword" name="ctl00$MainContent$ctlRegister$CreateUserStepContainer$ConfirmPassword" type="password">
+<span id="MainContent_ctlRegister_CreateUserStepContainer_ConfirmPasswordRequired" style="visibility:hidden" title="Confirm Password is required.">
+*
+</span>
+</td>
+</tr>
+<tr>
+<td align="right">
+<label for="MainContent_ctlRegister_CreateUserStepContainer_Email">
+E-mail:
+</label>
+</td>
+<td>
+<input id="MainContent_ctlRegister_CreateUserStepContainer_Email" name="ctl00$MainContent$ctlRegister$CreateUserStepContainer$Email" type="text">
+<span id="MainContent_ctlRegister_CreateUserStepContainer_EmailRequired" style="visibility:hidden" title="E-mail is required.">
+*
+</span>
+</td>
+</tr>
+<tr>
+<td align="right">
+<label for="MainContent_ctlRegister_CreateUserStepContainer_Question">
+Security Question:
+</label>
+</td>
+<td>
+<input id="MainContent_ctlRegister_CreateUserStepContainer_Question" name="ctl00$MainContent$ctlRegister$CreateUserStepContainer$Question" type="text">
+<span id="MainContent_ctlRegister_CreateUserStepContainer_QuestionRequired" style="visibility:hidden" title="Security question is required.">
+*
+</span>
+</td>
+</tr>
+<tr>
+<td align="right">
+<label for="MainContent_ctlRegister_CreateUserStepContainer_Answer">
+Security Answer:
+</label>
+</td>
+<td>
+<input id="MainContent_ctlRegister_CreateUserStepContainer_Answer" name="ctl00$MainContent$ctlRegister$CreateUserStepContainer$Answer" type="text">
+<span id="MainContent_ctlRegister_CreateUserStepContainer_AnswerRequired" style="visibility:hidden" title="Security answer is required.">
+*
+</span>
+</td>
+</tr>
+<tr>
+<td align="center" colspan="2">
+<span id="MainContent_ctlRegister_CreateUserStepContainer_PasswordCompare" style="display:none">
+The Password and Confirmation Password must match.
+</span>
+</td>
+</tr>
+</table>
+</td>
+</tr>
+</table>
+</td>
+</tr>
+<tr>
+<td align="right">
+<table cellpadding="5" cellspacing="5" style="height:100%;width:100%">
+<tr align="right">
+<td align="right">
+<input id="MainContent_ctlRegister___CustomNav0_StepNextButtonButton" name="ctl00$MainContent$ctlRegister$__CustomNav0$StepNextButtonButton" onclick="javascript:WebForm_DoPostBackWithOptions(new WebForm_PostBackOptions("ctl00$MainContent$ctlRegister$__CustomNav0$StepNextButtonButton", "", true, "ctlRegister", "", false, false))" type="submit" value="Create User">
+</td>
+</tr>
+</table>
+</td>
+</tr>
+</table>
+</div>
+<p>
+Registered accounts:
+<span class="tag" id="MainContent_lblAccounts">
+admin, viewer
+</span>
+</p>
+</main>
+<footer class="foot">
+Classic ASP.NET Web Forms reference application
+</footer>
+</div>
+<script type="text/javascript">
+var Page_Validators = new Array(document.getElementById("MainContent_ctlRegister_CreateUserStepContainer_UserNameRequired"), document.getElementById("MainContent_ctlRegister_CreateUserStepContainer_PasswordRequired"), document.getElementById("MainContent_ctlRegister_CreateUserStepContainer_ConfirmPasswordRequired"), document.getElementById("MainContent_ctlRegister_CreateUserStepContainer_EmailRequired"), document.getElementById("MainContent_ctlRegister_CreateUserStepContainer_QuestionRequired"), document.getElementById("MainContent_ctlRegister_CreateUserStepContainer_AnswerRequired"), document.getElementById("MainContent_ctlRegister_CreateUserStepContainer_PasswordCompare"));
+var MainContent_ctlRegister_CreateUserStepContainer_UserNameRequired = document.all ? document.all["MainContent_ctlRegister_CreateUserStepContainer_UserNameRequired"] : document.getElementById("MainContent_ctlRegister_CreateUserStepContainer_UserNameRequired");
+MainContent_ctlRegister_CreateUserStepContainer_UserNameRequired.controltovalidate = "MainContent_ctlRegister_CreateUserStepContainer_UserName";
+MainContent_ctlRegister_CreateUserStepContainer_UserNameRequired.errormessage = "User Name is required.";
+MainContent_ctlRegister_CreateUserStepContainer_UserNameRequired.validationGroup = "ctlRegister";
+MainContent_ctlRegister_CreateUserStepContainer_UserNameRequired.evaluationfunction = "RequiredFieldValidatorEvaluateIsValid";
+MainContent_ctlRegister_CreateUserStepContainer_UserNameRequired.initialvalue = "";
+var MainContent_ctlRegister_CreateUserStepContainer_PasswordRequired = document.all ? document.all["MainContent_ctlRegister_CreateUserStepContainer_PasswordRequired"] : document.getElementById("MainContent_ctlRegister_CreateUserStepContainer_PasswordRequired");
+MainContent_ctlRegister_CreateUserStepContainer_PasswordRequired.controltovalidate = "MainContent_ctlRegister_CreateUserStepContainer_Password";
+MainContent_ctlRegister_CreateUserStepContainer_PasswordRequired.errormessage = "Password is required.";
+MainContent_ctlRegister_CreateUserStepContainer_PasswordRequired.validationGroup = "ctlRegister";
+MainContent_ctlRegister_CreateUserStepContainer_PasswordRequired.evaluationfunction = "RequiredFieldValidatorEvaluateIsValid";
+MainContent_ctlRegister_CreateUserStepContainer_PasswordRequired.initialvalue = "";
+var MainContent_ctlRegister_CreateUserStepContainer_ConfirmPasswordRequired = document.all ? document.all["MainContent_ctlRegister_CreateUserStepContainer_ConfirmPasswordRequired"] : document.getElementById("MainContent_ctlRegister_CreateUserStepContainer_ConfirmPasswordRequired");
+MainContent_ctlRegister_CreateUserStepContainer_ConfirmPasswordRequired.controltovalidate = "MainContent_ctlRegister_CreateUserStepContainer_ConfirmPassword";
+MainContent_ctlRegister_CreateUserStepContainer_ConfirmPasswordRequired.errormessage = "Confirm Password is required.";
+MainContent_ctlRegister_CreateUserStepContainer_ConfirmPasswordRequired.validationGroup = "ctlRegister";
+MainContent_ctlRegister_CreateUserStepContainer_ConfirmPasswordRequired.evaluationfunction = "RequiredFieldValidatorEvaluateIsValid";
+MainContent_ctlRegister_CreateUserStepContainer_ConfirmPasswordRequired.initialvalue = "";
+var MainContent_ctlRegister_CreateUserStepContainer_EmailRequired = document.all ? document.all["MainContent_ctlRegister_CreateUserStepContainer_EmailRequired"] : document.getElementById("MainContent_ctlRegister_CreateUserStepContainer_EmailRequired");
+MainContent_ctlRegister_CreateUserStepContainer_EmailRequired.controltovalidate = "MainContent_ctlRegister_CreateUserStepContainer_Email";
+MainContent_ctlRegister_CreateUserStepContainer_EmailRequired.errormessage = "E-mail is required.";
+MainContent_ctlRegister_CreateUserStepContainer_EmailRequired.validationGroup = "ctlRegister";
+MainContent_ctlRegister_CreateUserStepContainer_EmailRequired.evaluationfunction = "RequiredFieldValidatorEvaluateIsValid";
+MainContent_ctlRegister_CreateUserStepContainer_EmailRequired.initialvalue = "";
+var MainContent_ctlRegister_CreateUserStepContainer_QuestionRequired = document.all ? document.all["MainContent_ctlRegister_CreateUserStepContainer_QuestionRequired"] : document.getElementById("MainContent_ctlRegister_CreateUserStepContainer_QuestionRequired");
+MainContent_ctlRegister_CreateUserStepContainer_QuestionRequired.controltovalidate = "MainContent_ctlRegister_CreateUserStepContainer_Question";
+MainContent_ctlRegister_CreateUserStepContainer_QuestionRequired.errormessage = "Security question is required.";
+MainContent_ctlRegister_CreateUserStepContainer_QuestionRequired.validationGroup = "ctlRegister";
+MainContent_ctlRegister_CreateUserStepContainer_QuestionRequired.evaluationfunction = "RequiredFieldValidatorEvaluateIsValid";
+MainContent_ctlRegister_CreateUserStepContainer_QuestionRequired.initialvalue = "";
+var MainContent_ctlRegister_CreateUserStepContainer_AnswerRequired = document.all ? document.all["MainContent_ctlRegister_CreateUserStepContainer_AnswerRequired"] : document.getElementById("MainContent_ctlRegister_CreateUserStepContainer_AnswerRequired");
+MainContent_ctlRegister_CreateUserStepContainer_AnswerRequired.controltovalidate = "MainContent_ctlRegister_CreateUserStepContainer_Answer";
+MainContent_ctlRegister_CreateUserStepContainer_AnswerRequired.errormessage = "Security answer is required.";
+MainContent_ctlRegister_CreateUserStepContainer_AnswerRequired.validationGroup = "ctlRegister";
+MainContent_ctlRegister_CreateUserStepContainer_AnswerRequired.evaluationfunction = "RequiredFieldValidatorEvaluateIsValid";
+MainContent_ctlRegister_CreateUserStepContainer_AnswerRequired.initialvalue = "";
+var MainContent_ctlRegister_CreateUserStepContainer_PasswordCompare = document.all ? document.all["MainContent_ctlRegister_CreateUserStepContainer_PasswordCompare"] : document.getElementById("MainContent_ctlRegister_CreateUserStepContainer_PasswordCompare");
+MainContent_ctlRegister_CreateUserStepContainer_PasswordCompare.controltovalidate = "MainContent_ctlRegister_CreateUserStepContainer_ConfirmPassword";
+MainContent_ctlRegister_CreateUserStepContainer_PasswordCompare.errormessage = "The Password and Confirmation Password must match.";
+MainContent_ctlRegister_CreateUserStepContainer_PasswordCompare.display = "Dynamic";
+MainContent_ctlRegister_CreateUserStepContainer_PasswordCompare.validationGroup = "ctlRegister";
+MainContent_ctlRegister_CreateUserStepContainer_PasswordCompare.evaluationfunction = "CompareValidatorEvaluateIsValid";
+MainContent_ctlRegister_CreateUserStepContainer_PasswordCompare.controltocompare = "MainContent_ctlRegister_CreateUserStepContainer_Password";
+MainContent_ctlRegister_CreateUserStepContainer_PasswordCompare.controlhookup = "MainContent_ctlRegister_CreateUserStepContainer_Password";
+var Page_ValidationActive = false;
+if (typeof(ValidatorOnLoad) == "function") { ValidatorOnLoad();
+}
+function ValidatorOnSubmit() { if (Page_ValidationActive) { return ValidatorCommonOnSubmit();
+}
+else { return true;
+}
+}
+</script>
+</form>
+</body>
+</html>

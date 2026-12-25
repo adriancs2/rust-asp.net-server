@@ -1,0 +1,779 @@
+HTTP 200 /Data/Grid.aspx
+<!doctype>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta content="width=device-width, initial-scale=1" name="viewport">
+<title>
+GridView
+</title>
+<link href="../Content/fontawesome/css/all.min.css" rel="stylesheet">
+<link href="../Content/css/admin.css" rel="stylesheet">
+</head>
+<body>
+<form action="./Grid.aspx" id="form1" method="post">
+<div class="aspNetHidden">
+<input id="__EVENTTARGET" name="__EVENTTARGET" type="hidden" value="">
+<input id="__EVENTARGUMENT" name="__EVENTARGUMENT" type="hidden" value="">
+</div>
+<script type="text/javascript">
+[postback script]
+</script>
+<div class="aspNetHidden">
+</div>
+<input aria-label="Toggle navigation" class="nav-toggle" id="navToggle" type="checkbox">
+<aside class="sidebar">
+<a class="brand" href="../Default.aspx" id="lnkBrand">
+<i class="fa-solid fa-layer-group">
+</i>
+<span>
+Classic Admin
+</span>
+</a>
+<nav class="nav">
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-cube">
+</i>
+Standard
+</h2>
+<ul>
+<li>
+<a href="/Standard/Buttons.aspx" id="rptSections_rptPages_0_lnkPage_0">
+Buttons and links
+</a>
+</li>
+<li>
+<a href="/Standard/TextInputs.aspx" id="rptSections_rptPages_0_lnkPage_1">
+Text and labels
+</a>
+</li>
+<li>
+<a href="/Standard/Lists.aspx" id="rptSections_rptPages_0_lnkPage_2">
+Lists and choices
+</a>
+</li>
+<li>
+<a href="/Standard/Containers.aspx" id="rptSections_rptPages_0_lnkPage_3">
+Containers
+</a>
+</li>
+<li>
+<a href="/Standard/Media.aspx" id="rptSections_rptPages_0_lnkPage_4">
+Images and content
+</a>
+</li>
+<li>
+<a href="/Standard/CalendarDemo.aspx" id="rptSections_rptPages_0_lnkPage_5">
+Calendar
+</a>
+</li>
+<li>
+<a href="/Standard/WizardDemo.aspx" id="rptSections_rptPages_0_lnkPage_6">
+Wizard
+</a>
+</li>
+<li>
+<a href="/Standard/Upload.aspx" id="rptSections_rptPages_0_lnkPage_7">
+File upload
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-table">
+</i>
+Data
+</h2>
+<ul>
+<li>
+<a class="active" href="/Data/Grid.aspx" id="rptSections_rptPages_1_lnkPage_0">
+GridView
+</a>
+</li>
+<li>
+<a href="/Data/Records.aspx" id="rptSections_rptPages_1_lnkPage_1">
+DetailsView and FormView
+</a>
+</li>
+<li>
+<a href="/Data/Repeaters.aspx" id="rptSections_rptPages_1_lnkPage_2">
+Repeater and DataList
+</a>
+</li>
+<li>
+<a href="/Data/Listing.aspx" id="rptSections_rptPages_1_lnkPage_3">
+ListView and DataPager
+</a>
+</li>
+<li>
+<a href="/Data/Legacy.aspx" id="rptSections_rptPages_1_lnkPage_4">
+DataGrid
+</a>
+</li>
+<li>
+<a href="/Data/Sources.aspx" id="rptSections_rptPages_1_lnkPage_5">
+Data sources
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-circle-check">
+</i>
+Validation
+</h2>
+<ul>
+<li>
+<a href="/Validation/Validators.aspx" id="rptSections_rptPages_2_lnkPage_0">
+Validators
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-compass">
+</i>
+Navigation
+</h2>
+<ul>
+<li>
+<a href="/Navigation/Menus.aspx" id="rptSections_rptPages_3_lnkPage_0">
+Menu and SiteMapPath
+</a>
+</li>
+<li>
+<a href="/Navigation/Trees.aspx" id="rptSections_rptPages_3_lnkPage_1">
+TreeView
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-user-lock">
+</i>
+Login
+</h2>
+<ul>
+<li>
+<a href="/Account/Login.aspx" id="rptSections_rptPages_4_lnkPage_0">
+Login
+</a>
+</li>
+<li>
+<a href="/Account/Status.aspx" id="rptSections_rptPages_4_lnkPage_1">
+Login status
+</a>
+</li>
+<li>
+<a href="/Account/Register.aspx" id="rptSections_rptPages_4_lnkPage_2">
+Register
+</a>
+</li>
+<li>
+<a href="/Account/Password.aspx" id="rptSections_rptPages_4_lnkPage_3">
+Change password
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-arrows-rotate">
+</i>
+AJAX
+</h2>
+<ul>
+<li>
+<a href="/Ajax/Panels.aspx" id="rptSections_rptPages_5_lnkPage_0">
+UpdatePanel
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-code">
+</i>
+HTML controls
+</h2>
+<ul>
+<li>
+<a href="/Html/HtmlControls.aspx" id="rptSections_rptPages_6_lnkPage_0">
+HTML server controls
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-table-cells-large">
+</i>
+Web Parts
+</h2>
+<ul>
+<li>
+<a href="/Portal/Parts.aspx" id="rptSections_rptPages_7_lnkPage_0">
+Web Parts
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-gears">
+</i>
+Framework
+</h2>
+<ul>
+<li>
+<a href="/Framework/Composition.aspx" id="rptSections_rptPages_8_lnkPage_0">
+Composition
+</a>
+</li>
+<li>
+<a href="/Framework/State.aspx" id="rptSections_rptPages_8_lnkPage_1">
+State
+</a>
+</li>
+<li>
+<a href="/Framework/Lifecycle.aspx" id="rptSections_rptPages_8_lnkPage_2">
+Page lifecycle
+</a>
+</li>
+<li>
+<a href="/Framework/Expressions.aspx" id="rptSections_rptPages_8_lnkPage_3">
+Inline expressions
+</a>
+</li>
+<li>
+<a href="/Framework/Runtime.aspx" id="rptSections_rptPages_8_lnkPage_4">
+Runtime services
+</a>
+</li>
+</ul>
+</div>
+</nav>
+</aside>
+<div class="shell">
+<header class="topbar">
+<label class="nav-button" for="navToggle">
+<i class="fa-solid fa-bars">
+</i>
+</label>
+<span class="crumbs" id="smpCrumbs">
+<a href="#smpCrumbs_SkipLink" style="height:1px;left:-10000px;overflow:hidden;position:absolute;top:auto;width:1px">
+Skip Navigation Links
+</a>
+<span>
+<a href="/Default.aspx" title="A working tour of every classic ASP.NET Web Forms control.">
+Dashboard
+</a>
+</span>
+<span>
+/
+</span>
+<span>
+<a>
+Data
+</a>
+</span>
+<span>
+/
+</span>
+<span>
+GridView
+</span>
+<a id="smpCrumbs_SkipLink">
+</a>
+</span>
+<div class="user">
+<i class="fa-regular fa-circle-user">
+</i>
+<span>
+Guest
+</span>
+<a href="javascript:__doPostBack('ctl00$lsUser$ctl02','')" id="lsUser">
+Sign in
+</a>
+</div>
+</header>
+<main class="content">
+<div class="page-head">
+<h1>
+GridView
+</h1>
+<span class="lede" id="lblDescription">
+Paging, sorting, selecting, editing and deleting through an ObjectDataSource.
+</span>
+</div>
+<div class="card">
+<h2>
+<i class="fa-solid fa-table">
+</i>
+Products
+</h2>
+<div>
+<table cellspacing="0" class="table" id="MainContent_gvProducts" style="border-collapse:collapse">
+<caption>
+Products from an ObjectDataSource
+</caption>
+<tr>
+<th scope="col">
+<a href="javascript:__doPostBack('ctl00$MainContent$gvProducts','Sort$Id')">
+Id
+</a>
+</th>
+<th scope="col">
+<a href="javascript:__doPostBack('ctl00$MainContent$gvProducts','Sort$Name')">
+Name
+</a>
+</th>
+<th scope="col">
+<a href="javascript:__doPostBack('ctl00$MainContent$gvProducts','Sort$Category')">
+Category
+</a>
+</th>
+<th scope="col">
+<a href="javascript:__doPostBack('ctl00$MainContent$gvProducts','Sort$Price')">
+Price
+</a>
+</th>
+<th scope="col">
+<a href="javascript:__doPostBack('ctl00$MainContent$gvProducts','Sort$Stock')">
+Stock
+</a>
+</th>
+<th scope="col">
+Discontinued
+</th>
+<th scope="col">
+Link
+</th>
+<th scope="col">
+</th>
+<th scope="col">
+</th>
+</tr>
+<tr>
+<td>
+1
+</td>
+<td>
+<span id="MainContent_gvProducts_lblName_0">
+Aniseed syrup
+</span>
+</td>
+<td>
+Condiments
+</td>
+<td class="num">
+$4.50
+</td>
+<td align="right" style="color:firebrick">
+0
+</td>
+<td>
+<span class="aspNetDisabled">
+<input disabled="disabled" id="MainContent_gvProducts_ctl00_0" name="ctl00$MainContent$gvProducts$ctl02$ctl00" type="checkbox">
+</span>
+</td>
+<td>
+<a href="Records.aspx?id=1">
+Open
+</a>
+</td>
+<td>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvProducts','Restock$0')">
+Restock
+</a>
+</td>
+<td>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvProducts','Edit$0')">
+Edit
+</a>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvProducts','Delete$0')">
+Delete
+</a>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvProducts','Select$0')">
+Select
+</a>
+</td>
+</tr>
+<tr class="selected">
+<td>
+2
+</td>
+<td>
+<span id="MainContent_gvProducts_lblName_1">
+Black tea
+</span>
+</td>
+<td>
+Beverages
+</td>
+<td class="num">
+$5.75
+</td>
+<td align="right" style="color:firebrick">
+7
+</td>
+<td>
+<span class="aspNetDisabled">
+<input disabled="disabled" id="MainContent_gvProducts_ctl00_1" name="ctl00$MainContent$gvProducts$ctl03$ctl00" type="checkbox">
+</span>
+</td>
+<td>
+<a href="Records.aspx?id=2">
+Open
+</a>
+</td>
+<td>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvProducts','Restock$1')">
+Restock
+</a>
+</td>
+<td>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvProducts','Edit$1')">
+Edit
+</a>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvProducts','Delete$1')">
+Delete
+</a>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvProducts','Select$1')">
+Select
+</a>
+</td>
+</tr>
+<tr>
+<td>
+3
+</td>
+<td>
+<span id="MainContent_gvProducts_lblName_2">
+Cajun seasoning
+</span>
+</td>
+<td>
+Condiments
+</td>
+<td class="num">
+$7.00
+</td>
+<td align="right">
+14
+</td>
+<td>
+<span class="aspNetDisabled">
+<input disabled="disabled" id="MainContent_gvProducts_ctl00_2" name="ctl00$MainContent$gvProducts$ctl04$ctl00" type="checkbox">
+</span>
+</td>
+<td>
+<a href="Records.aspx?id=3">
+Open
+</a>
+</td>
+<td>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvProducts','Restock$2')">
+Restock
+</a>
+</td>
+<td>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvProducts','Edit$2')">
+Edit
+</a>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvProducts','Delete$2')">
+Delete
+</a>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvProducts','Select$2')">
+Select
+</a>
+</td>
+</tr>
+<tr class="alt">
+<td>
+4
+</td>
+<td>
+<span id="MainContent_gvProducts_lblName_3">
+Dried pears
+</span>
+</td>
+<td>
+Produce
+</td>
+<td class="num">
+$8.25
+</td>
+<td align="right">
+21
+</td>
+<td>
+<span class="aspNetDisabled">
+<input disabled="disabled" id="MainContent_gvProducts_ctl00_3" name="ctl00$MainContent$gvProducts$ctl05$ctl00" type="checkbox">
+</span>
+</td>
+<td>
+<a href="Records.aspx?id=4">
+Open
+</a>
+</td>
+<td>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvProducts','Restock$3')">
+Restock
+</a>
+</td>
+<td>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvProducts','Edit$3')">
+Edit
+</a>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvProducts','Delete$3')">
+Delete
+</a>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvProducts','Select$3')">
+Select
+</a>
+</td>
+</tr>
+<tr>
+<td>
+5
+</td>
+<td>
+<span id="MainContent_gvProducts_lblName_4">
+Earl Grey
+</span>
+</td>
+<td>
+Beverages
+</td>
+<td class="num">
+$9.50
+</td>
+<td align="right">
+28
+</td>
+<td>
+<span class="aspNetDisabled">
+<input disabled="disabled" id="MainContent_gvProducts_ctl00_4" name="ctl00$MainContent$gvProducts$ctl06$ctl00" type="checkbox">
+</span>
+</td>
+<td>
+<a href="Records.aspx?id=5">
+Open
+</a>
+</td>
+<td>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvProducts','Restock$4')">
+Restock
+</a>
+</td>
+<td>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvProducts','Edit$4')">
+Edit
+</a>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvProducts','Delete$4')">
+Delete
+</a>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvProducts','Select$4')">
+Select
+</a>
+</td>
+</tr>
+<tr>
+<td>
+</td>
+<td>
+<span id="MainContent_gvProducts_lblTotal">
+Page value $577.50
+</span>
+</td>
+<td>
+</td>
+<td>
+</td>
+<td>
+</td>
+<td>
+</td>
+<td>
+</td>
+<td>
+</td>
+<td>
+</td>
+</tr>
+<tr class="pager">
+<td colspan="9">
+<table>
+<tr>
+<td>
+<span>
+1
+</span>
+</td>
+<td>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvProducts','Page$2')">
+2
+</a>
+</td>
+<td>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvProducts','Page$3')">
+3
+</a>
+</td>
+<td>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvProducts','Page$4')">
+...
+</a>
+</td>
+<td>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvProducts','Page$Last')">
+Last
+</a>
+</td>
+</tr>
+</table>
+</td>
+</tr>
+</table>
+</div>
+<span class="result" id="MainContent_lblGrid">
+Selected key 2, name Black tea, category Beverages
+</span>
+</div>
+<div class="cols">
+<div class="card">
+<h2>
+<i class="fa-solid fa-wand-magic-sparkles">
+</i>
+Generated columns
+</h2>
+<div>
+<table border="1" cellpadding="4" cellspacing="0" id="MainContent_gvAuto" rules="all" style="border-collapse:collapse;color:#333333">
+<tr style="background-color:#e2f0ef">
+<th scope="col">
+Id
+</th>
+<th scope="col">
+FullName
+</th>
+<th scope="col">
+Department
+</th>
+<th scope="col">
+Rating
+</th>
+</tr>
+<tr>
+<td>
+1
+</td>
+<td>
+Nancy Davolio
+</td>
+<td>
+Sales
+</td>
+<td>
+4.5
+</td>
+</tr>
+<tr>
+<td>
+2
+</td>
+<td>
+Andrew Fuller
+</td>
+<td>
+Management
+</td>
+<td>
+4.75
+</td>
+</tr>
+<tr>
+<td>
+3
+</td>
+<td>
+Janet Leverling
+</td>
+<td>
+Sales
+</td>
+<td>
+3.9
+</td>
+</tr>
+<tr>
+<td colspan="4">
+<table>
+<tr>
+<td>
+<span>
+1
+</span>
+</td>
+<td>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvAuto','Page$2')" style="color:#333333">
+2
+</a>
+</td>
+</tr>
+</table>
+</td>
+</tr>
+</table>
+</div>
+</div>
+<div class="card">
+<h2>
+<i class="fa-regular fa-folder-open">
+</i>
+Empty data
+</h2>
+<div>
+<table border="1" cellspacing="0" class="table" id="MainContent_gvEmpty" rules="all" style="border-collapse:collapse">
+<tr>
+<th scope="col">
+Name
+</th>
+<th scope="col">
+Picture
+</th>
+</tr>
+<tr>
+<td colspan="2">
+Nothing to show here.
+</td>
+</tr>
+</table>
+</div>
+</div>
+</div>
+<div class="card log" id="pnlLog">
+<h2>
+<i class="fa-solid fa-bolt">
+</i>
+Server events
+</h2>
+<ol id="blLog" style="list-style-type:decimal">
+<li>
+RowCommand: Cancel (1)
+</li>
+</ol>
+</div>
+</main>
+<footer class="foot">
+Classic ASP.NET Web Forms reference application
+</footer>
+</div>
+</form>
+</body>
+</html>

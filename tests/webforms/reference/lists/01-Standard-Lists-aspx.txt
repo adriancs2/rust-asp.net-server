@@ -1,0 +1,563 @@
+HTTP 200 /Standard/Lists.aspx
+<!doctype>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta content="width=device-width, initial-scale=1" name="viewport">
+<title>
+Lists and choices
+</title>
+<link href="../Content/fontawesome/css/all.min.css" rel="stylesheet">
+<link href="../Content/css/admin.css" rel="stylesheet">
+</head>
+<body>
+<form action="./Lists.aspx" id="form1" method="post">
+<div class="aspNetHidden">
+<input id="__EVENTTARGET" name="__EVENTTARGET" type="hidden" value="">
+<input id="__EVENTARGUMENT" name="__EVENTARGUMENT" type="hidden" value="">
+<input id="__LASTFOCUS" name="__LASTFOCUS" type="hidden" value="">
+</div>
+<script type="text/javascript">
+[postback script]
+</script>
+<div class="aspNetHidden">
+</div>
+<input aria-label="Toggle navigation" class="nav-toggle" id="navToggle" type="checkbox">
+<aside class="sidebar">
+<a class="brand" href="../Default.aspx" id="lnkBrand">
+<i class="fa-solid fa-layer-group">
+</i>
+<span>
+Classic Admin
+</span>
+</a>
+<nav class="nav">
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-cube">
+</i>
+Standard
+</h2>
+<ul>
+<li>
+<a href="/Standard/Buttons.aspx" id="rptSections_rptPages_0_lnkPage_0">
+Buttons and links
+</a>
+</li>
+<li>
+<a href="/Standard/TextInputs.aspx" id="rptSections_rptPages_0_lnkPage_1">
+Text and labels
+</a>
+</li>
+<li>
+<a class="active" href="/Standard/Lists.aspx" id="rptSections_rptPages_0_lnkPage_2">
+Lists and choices
+</a>
+</li>
+<li>
+<a href="/Standard/Containers.aspx" id="rptSections_rptPages_0_lnkPage_3">
+Containers
+</a>
+</li>
+<li>
+<a href="/Standard/Media.aspx" id="rptSections_rptPages_0_lnkPage_4">
+Images and content
+</a>
+</li>
+<li>
+<a href="/Standard/CalendarDemo.aspx" id="rptSections_rptPages_0_lnkPage_5">
+Calendar
+</a>
+</li>
+<li>
+<a href="/Standard/WizardDemo.aspx" id="rptSections_rptPages_0_lnkPage_6">
+Wizard
+</a>
+</li>
+<li>
+<a href="/Standard/Upload.aspx" id="rptSections_rptPages_0_lnkPage_7">
+File upload
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-table">
+</i>
+Data
+</h2>
+<ul>
+<li>
+<a href="/Data/Grid.aspx" id="rptSections_rptPages_1_lnkPage_0">
+GridView
+</a>
+</li>
+<li>
+<a href="/Data/Records.aspx" id="rptSections_rptPages_1_lnkPage_1">
+DetailsView and FormView
+</a>
+</li>
+<li>
+<a href="/Data/Repeaters.aspx" id="rptSections_rptPages_1_lnkPage_2">
+Repeater and DataList
+</a>
+</li>
+<li>
+<a href="/Data/Listing.aspx" id="rptSections_rptPages_1_lnkPage_3">
+ListView and DataPager
+</a>
+</li>
+<li>
+<a href="/Data/Legacy.aspx" id="rptSections_rptPages_1_lnkPage_4">
+DataGrid
+</a>
+</li>
+<li>
+<a href="/Data/Sources.aspx" id="rptSections_rptPages_1_lnkPage_5">
+Data sources
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-circle-check">
+</i>
+Validation
+</h2>
+<ul>
+<li>
+<a href="/Validation/Validators.aspx" id="rptSections_rptPages_2_lnkPage_0">
+Validators
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-compass">
+</i>
+Navigation
+</h2>
+<ul>
+<li>
+<a href="/Navigation/Menus.aspx" id="rptSections_rptPages_3_lnkPage_0">
+Menu and SiteMapPath
+</a>
+</li>
+<li>
+<a href="/Navigation/Trees.aspx" id="rptSections_rptPages_3_lnkPage_1">
+TreeView
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-user-lock">
+</i>
+Login
+</h2>
+<ul>
+<li>
+<a href="/Account/Login.aspx" id="rptSections_rptPages_4_lnkPage_0">
+Login
+</a>
+</li>
+<li>
+<a href="/Account/Status.aspx" id="rptSections_rptPages_4_lnkPage_1">
+Login status
+</a>
+</li>
+<li>
+<a href="/Account/Register.aspx" id="rptSections_rptPages_4_lnkPage_2">
+Register
+</a>
+</li>
+<li>
+<a href="/Account/Password.aspx" id="rptSections_rptPages_4_lnkPage_3">
+Change password
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-arrows-rotate">
+</i>
+AJAX
+</h2>
+<ul>
+<li>
+<a href="/Ajax/Panels.aspx" id="rptSections_rptPages_5_lnkPage_0">
+UpdatePanel
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-code">
+</i>
+HTML controls
+</h2>
+<ul>
+<li>
+<a href="/Html/HtmlControls.aspx" id="rptSections_rptPages_6_lnkPage_0">
+HTML server controls
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-table-cells-large">
+</i>
+Web Parts
+</h2>
+<ul>
+<li>
+<a href="/Portal/Parts.aspx" id="rptSections_rptPages_7_lnkPage_0">
+Web Parts
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-gears">
+</i>
+Framework
+</h2>
+<ul>
+<li>
+<a href="/Framework/Composition.aspx" id="rptSections_rptPages_8_lnkPage_0">
+Composition
+</a>
+</li>
+<li>
+<a href="/Framework/State.aspx" id="rptSections_rptPages_8_lnkPage_1">
+State
+</a>
+</li>
+<li>
+<a href="/Framework/Lifecycle.aspx" id="rptSections_rptPages_8_lnkPage_2">
+Page lifecycle
+</a>
+</li>
+<li>
+<a href="/Framework/Expressions.aspx" id="rptSections_rptPages_8_lnkPage_3">
+Inline expressions
+</a>
+</li>
+<li>
+<a href="/Framework/Runtime.aspx" id="rptSections_rptPages_8_lnkPage_4">
+Runtime services
+</a>
+</li>
+</ul>
+</div>
+</nav>
+</aside>
+<div class="shell">
+<header class="topbar">
+<label class="nav-button" for="navToggle">
+<i class="fa-solid fa-bars">
+</i>
+</label>
+<span class="crumbs" id="smpCrumbs">
+<a href="#smpCrumbs_SkipLink" style="height:1px;left:-10000px;overflow:hidden;position:absolute;top:auto;width:1px">
+Skip Navigation Links
+</a>
+<span>
+<a href="/Default.aspx" title="A working tour of every classic ASP.NET Web Forms control.">
+Dashboard
+</a>
+</span>
+<span>
+/
+</span>
+<span>
+<a>
+Standard
+</a>
+</span>
+<span>
+/
+</span>
+<span>
+Lists and choices
+</span>
+<a id="smpCrumbs_SkipLink">
+</a>
+</span>
+<div class="user">
+<i class="fa-regular fa-circle-user">
+</i>
+<span>
+Guest
+</span>
+<a href="javascript:__doPostBack('ctl00$lsUser$ctl02','')" id="lsUser">
+Sign in
+</a>
+</div>
+</header>
+<main class="content">
+<div class="page-head">
+<h1>
+Lists and choices
+</h1>
+<span class="lede" id="lblDescription">
+DropDownList, ListBox, CheckBoxList, RadioButtonList, BulletedList, CheckBox and RadioButton.
+</span>
+</div>
+<div class="cols">
+<div class="card">
+<h2>
+<i class="fa-solid fa-caret-down">
+</i>
+DropDownList and ListBox
+</h2>
+<div class="field">
+<label for="MainContent_ddlCity" id="MainContent_lblCity">
+City
+</label>
+<select id="MainContent_ddlCity" name="ctl00$MainContent$ddlCity" onchange="javascript:setTimeout('__doPostBack(\'ctl00$MainContent$ddlCity\',\'\')', 0)">
+<option value="">
+Choose a city
+</option>
+<option value="kul">
+Kuala Lumpur
+</option>
+<option selected="selected" value="sin">
+Singapore
+</option>
+<option data-region="north" value="osl">
+Oslo
+</option>
+</select>
+</div>
+<div class="field">
+<label for="MainContent_ddlProduct" id="MainContent_lblProduct">
+Product (data bound)
+</label>
+<select id="MainContent_ddlProduct" name="ctl00$MainContent$ddlProduct">
+<option value="0">
+None
+</option>
+<option value="1">
+Item: Aniseed syrup
+</option>
+<option value="2">
+Item: Black tea
+</option>
+<option selected="selected" value="3">
+Item: Cajun seasoning
+</option>
+<option value="4">
+Item: Dried pears
+</option>
+<option value="5">
+Item: Earl Grey
+</option>
+</select>
+</div>
+<div class="field">
+<label for="MainContent_lstSkills" id="MainContent_lblSkills">
+Skills
+</label>
+<select id="MainContent_lstSkills" multiple="multiple" name="ctl00$MainContent$lstSkills" size="5">
+<option value="C#">
+C#
+</option>
+<option value="Rust">
+Rust
+</option>
+<option value="SQL">
+SQL
+</option>
+<option value="HTML">
+HTML
+</option>
+</select>
+</div>
+</div>
+<div class="card">
+<h2>
+<i class="fa-solid fa-square-check">
+</i>
+CheckBox and CheckBoxList
+</h2>
+<p>
+<input checked="checked" id="MainContent_chkNews" name="ctl00$MainContent$chkNews" type="checkbox">
+<label for="MainContent_chkNews">
+Send me news
+</label>
+</p>
+<p>
+<span class="check">
+<label for="MainContent_chkLeft">
+Label on the left
+</label>
+<input id="MainContent_chkLeft" name="ctl00$MainContent$chkLeft" onclick="javascript:setTimeout('__doPostBack(\'ctl00$MainContent$chkLeft\',\'\')', 0)" type="checkbox">
+</span>
+</p>
+<table id="MainContent_cblDays">
+<tr>
+<td>
+<input checked="checked" id="MainContent_cblDays_0" name="ctl00$MainContent$cblDays$0" type="checkbox" value="Mon">
+<label for="MainContent_cblDays_0">
+Mon
+</label>
+</td>
+<td>
+<input id="MainContent_cblDays_1" name="ctl00$MainContent$cblDays$1" type="checkbox" value="Tue">
+<label for="MainContent_cblDays_1">
+Tue
+</label>
+</td>
+<td>
+<input id="MainContent_cblDays_2" name="ctl00$MainContent$cblDays$2" type="checkbox" value="Wed">
+<label for="MainContent_cblDays_2">
+Wed
+</label>
+</td>
+</tr>
+<tr>
+<td>
+<input id="MainContent_cblDays_3" name="ctl00$MainContent$cblDays$3" type="checkbox" value="Thu">
+<label for="MainContent_cblDays_3">
+Thu
+</label>
+</td>
+<td>
+<span class="aspNetDisabled">
+<input disabled="disabled" id="MainContent_cblDays_4" name="ctl00$MainContent$cblDays$4" type="checkbox" value="Fri">
+<label for="MainContent_cblDays_4">
+Fri
+</label>
+</span>
+</td>
+<td>
+</td>
+</tr>
+</table>
+<span id="MainContent_cblFlow">
+<input id="MainContent_cblFlow_0" name="ctl00$MainContent$cblFlow$0" type="checkbox" value="Red">
+<label for="MainContent_cblFlow_0">
+Red
+</label>
+<input id="MainContent_cblFlow_1" name="ctl00$MainContent$cblFlow$1" type="checkbox" value="Green">
+<label for="MainContent_cblFlow_1">
+Green
+</label>
+</span>
+</div>
+<div class="card">
+<h2>
+<i class="fa-solid fa-circle-dot">
+</i>
+RadioButton and RadioButtonList
+</h2>
+<p>
+<input checked="checked" id="MainContent_radCard" name="ctl00$MainContent$Pay" type="radio" value="radCard">
+<label for="MainContent_radCard">
+Card
+</label>
+<input id="MainContent_radCash" name="ctl00$MainContent$Pay" type="radio" value="radCash">
+<label for="MainContent_radCash">
+Cash
+</label>
+</p>
+<table id="MainContent_rblSize">
+<tr>
+<td>
+<input id="MainContent_rblSize_0" name="ctl00$MainContent$rblSize" type="radio" value="S">
+<label for="MainContent_rblSize_0">
+Small
+</label>
+</td>
+</tr>
+<tr>
+<td>
+<input checked="checked" id="MainContent_rblSize_1" name="ctl00$MainContent$rblSize" type="radio" value="M">
+<label for="MainContent_rblSize_1">
+Medium
+</label>
+</td>
+</tr>
+<tr>
+<td>
+<input id="MainContent_rblSize_2" name="ctl00$MainContent$rblSize" type="radio" value="L">
+<label for="MainContent_rblSize_2">
+Large
+</label>
+</td>
+</tr>
+</table>
+<ul id="MainContent_rblList">
+<li>
+<input id="MainContent_rblList_0" name="ctl00$MainContent$rblList" type="radio" value="One">
+<label for="MainContent_rblList_0">
+One
+</label>
+</li>
+<li>
+<input id="MainContent_rblList_1" name="ctl00$MainContent$rblList" type="radio" value="Two">
+<label for="MainContent_rblList_1">
+Two
+</label>
+</li>
+</ul>
+</div>
+<div class="card">
+<h2>
+<i class="fa-solid fa-list-ul">
+</i>
+BulletedList
+</h2>
+<ul id="MainContent_blPlain" style="list-style-type:square">
+<li>
+Plain text
+</li>
+<li>
+A & B
+</li>
+</ul>
+<ul id="MainContent_blLinks" style="list-style-type:disc">
+<li>
+<a href="../Default.aspx">
+Dashboard
+</a>
+</li>
+</ul>
+<ol id="MainContent_blActions" start="3" style="list-style-type:lower-alpha">
+<li>
+<a href="javascript:__doPostBack('ctl00$MainContent$blActions','0')">
+First action
+</a>
+</li>
+<li>
+<a href="javascript:__doPostBack('ctl00$MainContent$blActions','1')">
+Second action
+</a>
+</li>
+</ol>
+</div>
+</div>
+<div class="card">
+<input id="MainContent_btnRead" name="ctl00$MainContent$btnRead" type="submit" value="Read selections">
+<input class="btn-plain" id="MainContent_btnChange" name="ctl00$MainContent$btnChange" type="submit" value="Change in code">
+<span class="result" id="MainContent_lblSummary">
+Nothing read yet.
+</span>
+</div>
+</main>
+<footer class="foot">
+Classic ASP.NET Web Forms reference application
+</footer>
+</div>
+</form>
+</body>
+</html>

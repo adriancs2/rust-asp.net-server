@@ -1,0 +1,21 @@
+HTTP 200 /Ajax/Panels.aspx
+[updatePanel MainContent_upMain]
+<p>
+Inside:
+<span id="MainContent_lblInside">
+2
+</span>
+</p>
+<input id="MainContent_btnInside" name="ctl00$MainContent$btnInside" type="submit" value="Update inside">
+[hiddenField __EVENTTARGET]
+[hiddenField __EVENTARGUMENT]
+[hiddenField __VIEWSTATE]
+[asyncPostBackControlIDs ] ctl00$MainContent$btnOutside,MainContent_btnOutside
+[postBackControlIDs ] ctl00$MainContent$btnFull,MainContent_btnFull
+[updatePanelIDs ] tctl00$MainContent$upMain,MainContent_upMain,fctl00$MainContent$upTimer,MainContent_upTimer
+[childUpdatePanelIDs ] 
+[panelsToRefreshIDs ] ctl00$MainContent$upMain,MainContent_upMain
+[asyncPostBackTimeout ] 30
+[formAction ] ./Panels.aspx
+[pageTitle ] UpdatePanel
+[scriptStartupBlock ScriptContentNoTags] window.lastUpdate = 'inside';

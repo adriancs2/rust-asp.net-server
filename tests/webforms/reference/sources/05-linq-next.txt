@@ -1,0 +1,680 @@
+HTTP 200 /Data/Sources.aspx
+<!doctype>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta content="width=device-width, initial-scale=1" name="viewport">
+<title>
+Data sources
+</title>
+<link href="../Content/fontawesome/css/all.min.css" rel="stylesheet">
+<link href="../Content/css/admin.css" rel="stylesheet">
+</head>
+<body>
+<form action="./Sources.aspx" id="form1" method="post">
+<div class="aspNetHidden">
+<input id="__EVENTTARGET" name="__EVENTTARGET" type="hidden" value="">
+<input id="__EVENTARGUMENT" name="__EVENTARGUMENT" type="hidden" value="">
+<input id="__LASTFOCUS" name="__LASTFOCUS" type="hidden" value="">
+</div>
+<script type="text/javascript">
+[postback script]
+</script>
+<script src="[resource]" type="text/javascript">
+</script>
+<div class="aspNetHidden">
+</div>
+<input aria-label="Toggle navigation" class="nav-toggle" id="navToggle" type="checkbox">
+<aside class="sidebar">
+<a class="brand" href="../Default.aspx" id="lnkBrand">
+<i class="fa-solid fa-layer-group">
+</i>
+<span>
+Classic Admin
+</span>
+</a>
+<nav class="nav">
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-cube">
+</i>
+Standard
+</h2>
+<ul>
+<li>
+<a href="/Standard/Buttons.aspx" id="rptSections_rptPages_0_lnkPage_0">
+Buttons and links
+</a>
+</li>
+<li>
+<a href="/Standard/TextInputs.aspx" id="rptSections_rptPages_0_lnkPage_1">
+Text and labels
+</a>
+</li>
+<li>
+<a href="/Standard/Lists.aspx" id="rptSections_rptPages_0_lnkPage_2">
+Lists and choices
+</a>
+</li>
+<li>
+<a href="/Standard/Containers.aspx" id="rptSections_rptPages_0_lnkPage_3">
+Containers
+</a>
+</li>
+<li>
+<a href="/Standard/Media.aspx" id="rptSections_rptPages_0_lnkPage_4">
+Images and content
+</a>
+</li>
+<li>
+<a href="/Standard/CalendarDemo.aspx" id="rptSections_rptPages_0_lnkPage_5">
+Calendar
+</a>
+</li>
+<li>
+<a href="/Standard/WizardDemo.aspx" id="rptSections_rptPages_0_lnkPage_6">
+Wizard
+</a>
+</li>
+<li>
+<a href="/Standard/Upload.aspx" id="rptSections_rptPages_0_lnkPage_7">
+File upload
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-table">
+</i>
+Data
+</h2>
+<ul>
+<li>
+<a href="/Data/Grid.aspx" id="rptSections_rptPages_1_lnkPage_0">
+GridView
+</a>
+</li>
+<li>
+<a href="/Data/Records.aspx" id="rptSections_rptPages_1_lnkPage_1">
+DetailsView and FormView
+</a>
+</li>
+<li>
+<a href="/Data/Repeaters.aspx" id="rptSections_rptPages_1_lnkPage_2">
+Repeater and DataList
+</a>
+</li>
+<li>
+<a href="/Data/Listing.aspx" id="rptSections_rptPages_1_lnkPage_3">
+ListView and DataPager
+</a>
+</li>
+<li>
+<a href="/Data/Legacy.aspx" id="rptSections_rptPages_1_lnkPage_4">
+DataGrid
+</a>
+</li>
+<li>
+<a class="active" href="/Data/Sources.aspx" id="rptSections_rptPages_1_lnkPage_5">
+Data sources
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-circle-check">
+</i>
+Validation
+</h2>
+<ul>
+<li>
+<a href="/Validation/Validators.aspx" id="rptSections_rptPages_2_lnkPage_0">
+Validators
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-compass">
+</i>
+Navigation
+</h2>
+<ul>
+<li>
+<a href="/Navigation/Menus.aspx" id="rptSections_rptPages_3_lnkPage_0">
+Menu and SiteMapPath
+</a>
+</li>
+<li>
+<a href="/Navigation/Trees.aspx" id="rptSections_rptPages_3_lnkPage_1">
+TreeView
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-user-lock">
+</i>
+Login
+</h2>
+<ul>
+<li>
+<a href="/Account/Login.aspx" id="rptSections_rptPages_4_lnkPage_0">
+Login
+</a>
+</li>
+<li>
+<a href="/Account/Status.aspx" id="rptSections_rptPages_4_lnkPage_1">
+Login status
+</a>
+</li>
+<li>
+<a href="/Account/Register.aspx" id="rptSections_rptPages_4_lnkPage_2">
+Register
+</a>
+</li>
+<li>
+<a href="/Account/Password.aspx" id="rptSections_rptPages_4_lnkPage_3">
+Change password
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-arrows-rotate">
+</i>
+AJAX
+</h2>
+<ul>
+<li>
+<a href="/Ajax/Panels.aspx" id="rptSections_rptPages_5_lnkPage_0">
+UpdatePanel
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-code">
+</i>
+HTML controls
+</h2>
+<ul>
+<li>
+<a href="/Html/HtmlControls.aspx" id="rptSections_rptPages_6_lnkPage_0">
+HTML server controls
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-table-cells-large">
+</i>
+Web Parts
+</h2>
+<ul>
+<li>
+<a href="/Portal/Parts.aspx" id="rptSections_rptPages_7_lnkPage_0">
+Web Parts
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-gears">
+</i>
+Framework
+</h2>
+<ul>
+<li>
+<a href="/Framework/Composition.aspx" id="rptSections_rptPages_8_lnkPage_0">
+Composition
+</a>
+</li>
+<li>
+<a href="/Framework/State.aspx" id="rptSections_rptPages_8_lnkPage_1">
+State
+</a>
+</li>
+<li>
+<a href="/Framework/Lifecycle.aspx" id="rptSections_rptPages_8_lnkPage_2">
+Page lifecycle
+</a>
+</li>
+<li>
+<a href="/Framework/Expressions.aspx" id="rptSections_rptPages_8_lnkPage_3">
+Inline expressions
+</a>
+</li>
+<li>
+<a href="/Framework/Runtime.aspx" id="rptSections_rptPages_8_lnkPage_4">
+Runtime services
+</a>
+</li>
+</ul>
+</div>
+</nav>
+</aside>
+<div class="shell">
+<header class="topbar">
+<label class="nav-button" for="navToggle">
+<i class="fa-solid fa-bars">
+</i>
+</label>
+<span class="crumbs" id="smpCrumbs">
+<a href="#smpCrumbs_SkipLink" style="height:1px;left:-10000px;overflow:hidden;position:absolute;top:auto;width:1px">
+Skip Navigation Links
+</a>
+<span>
+<a href="/Default.aspx" title="A working tour of every classic ASP.NET Web Forms control.">
+Dashboard
+</a>
+</span>
+<span>
+/
+</span>
+<span>
+<a>
+Data
+</a>
+</span>
+<span>
+/
+</span>
+<span>
+Data sources
+</span>
+<a id="smpCrumbs_SkipLink">
+</a>
+</span>
+<div class="user">
+<i class="fa-regular fa-circle-user">
+</i>
+<span>
+Guest
+</span>
+<a href="javascript:__doPostBack('ctl00$lsUser$ctl02','')" id="lsUser">
+Sign in
+</a>
+</div>
+</header>
+<main class="content">
+<div class="page-head">
+<h1>
+Data sources
+</h1>
+<span class="lede" id="lblDescription">
+SqlDataSource, XmlDataSource, ObjectDataSource parameters and SiteMapDataSource.
+</span>
+</div>
+<div class="cols">
+<div class="card">
+<h2>
+<i class="fa-solid fa-database">
+</i>
+SqlDataSource
+</h2>
+<div class="field">
+<label for="MainContent_txtCity" id="MainContent_lblCityFilter">
+City contains
+</label>
+<input id="MainContent_txtCity" name="ctl00$MainContent$txtCity" onchange="javascript:setTimeout('__doPostBack(\'ctl00$MainContent$txtCity\',\'\')', 0)" onkeypress="if (WebForm_TextBoxKeyHandler(event) == false) return false;" type="text">
+</div>
+<div>
+<table cellspacing="0" class="table" id="MainContent_gvCustomers" style="border-collapse:collapse">
+<tr>
+<th scope="col">
+</th>
+<th scope="col">
+<a href="javascript:__doPostBack('ctl00$MainContent$gvCustomers','Sort$Id')">
+Id
+</a>
+</th>
+<th scope="col">
+<a href="javascript:__doPostBack('ctl00$MainContent$gvCustomers','Sort$Company')">
+Company
+</a>
+</th>
+<th scope="col">
+<a href="javascript:__doPostBack('ctl00$MainContent$gvCustomers','Sort$City')">
+City
+</a>
+</th>
+<th scope="col">
+<a href="javascript:__doPostBack('ctl00$MainContent$gvCustomers','Sort$Orders')">
+Orders
+</a>
+</th>
+</tr>
+<tr>
+<td>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvCustomers','Edit$0')">
+Edit
+</a>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvCustomers','Delete$0')">
+Delete
+</a>
+</td>
+<td>
+1
+</td>
+<td>
+Alfreds Futterkiste
+</td>
+<td>
+Berlin
+</td>
+<td>
+6
+</td>
+</tr>
+<tr>
+<td>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvCustomers','Edit$1')">
+Edit
+</a>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvCustomers','Delete$1')">
+Delete
+</a>
+</td>
+<td>
+2
+</td>
+<td>
+Around the Horn
+</td>
+<td>
+London
+</td>
+<td>
+13
+</td>
+</tr>
+<tr>
+<td>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvCustomers','Edit$2')">
+Edit
+</a>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvCustomers','Delete$2')">
+Delete
+</a>
+</td>
+<td>
+3
+</td>
+<td>
+Berglunds snabbkop
+</td>
+<td>
+Lulea
+</td>
+<td>
+18
+</td>
+</tr>
+<tr>
+<td>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvCustomers','Edit$3')">
+Edit
+</a>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvCustomers','Delete$3')">
+Delete
+</a>
+</td>
+<td>
+4
+</td>
+<td>
+Consolidated Holdings
+</td>
+<td>
+London
+</td>
+<td>
+3
+</td>
+</tr>
+<tr>
+<td>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvCustomers','Edit$4')">
+Edit
+</a>
+<a href="javascript:__doPostBack('ctl00$MainContent$gvCustomers','Delete$4')">
+Delete
+</a>
+</td>
+<td>
+5
+</td>
+<td>
+Drachenblut
+</td>
+<td>
+Aachen
+</td>
+<td>
+7
+</td>
+</tr>
+</table>
+</div>
+<input id="MainContent_btnInsert" name="ctl00$MainContent$btnInsert" type="submit" value="Insert a customer">
+<span class="result" id="MainContent_lblSql">
+</span>
+</div>
+<div>
+<div class="card">
+<h2>
+<i class="fa-solid fa-file-code">
+</i>
+XmlDataSource
+</h2>
+<p>
+Keyboard: 49
+</p>
+<p>
+Monitor: 180
+</p>
+<p>
+Editor: 0
+</p>
+<p>
+Database: 99
+</p>
+<select id="MainContent_ddlXml" name="ctl00$MainContent$ddlXml">
+<option selected="selected" value="49">
+Keyboard
+</option>
+<option value="180">
+Monitor
+</option>
+<option value="0">
+Editor
+</option>
+<option value="99">
+Database
+</option>
+</select>
+</div>
+<div class="card">
+<h2>
+<i class="fa-solid fa-link">
+</i>
+Linked ObjectDataSource
+</h2>
+<select id="MainContent_ddlCategory" name="ctl00$MainContent$ddlCategory" onchange="javascript:setTimeout('__doPostBack(\'ctl00$MainContent$ddlCategory\',\'\')', 0)">
+<option value="Beverages">
+Beverages
+</option>
+<option value="Condiments">
+Condiments
+</option>
+<option selected="selected" value="Produce">
+Produce
+</option>
+</select>
+<ul id="MainContent_blProducts">
+<li>
+Dried pears
+</li>
+<li>
+Iced coffee
+</li>
+<li>
+Nut mix
+</li>
+</ul>
+</div>
+<div class="card">
+<h2>
+<i class="fa-solid fa-filter">
+</i>
+LinqDataSource and QueryExtender
+</h2>
+<div class="field">
+<label for="MainContent_txtSearch" id="MainContent_lblSearch">
+Name contains
+</label>
+<input id="MainContent_txtSearch" name="ctl00$MainContent$txtSearch" onchange="javascript:setTimeout('__doPostBack(\'ctl00$MainContent$txtSearch\',\'\')', 0)" onkeypress="if (WebForm_TextBoxKeyHandler(event) == false) return false;" type="text">
+</div>
+<div>
+<table cellspacing="0" class="table" id="MainContent_gvLinq" style="border-collapse:collapse">
+<tr>
+<th scope="col">
+<a href="javascript:__doPostBack('ctl00$MainContent$gvLinq','Sort$Name')">
+Name
+</a>
+</th>
+<th scope="col">
+Category
+</th>
+<th scope="col">
+Price
+</th>
+<th scope="col">
+Picture
+</th>
+</tr>
+<tr>
+<td>
+Kelp noodles
+</td>
+<td>
+Condiments
+</td>
+<td>
+$17.00
+</td>
+<td>
+<img alt="Kelp noodles" src="../Content/img/save.svg?product=11" style="width:16px">
+</td>
+</tr>
+<tr>
+<td>
+Honey
+</td>
+<td>
+Condiments
+</td>
+<td>
+$13.25
+</td>
+<td>
+<img alt="Honey" src="../Content/img/save.svg?product=8" style="width:16px">
+</td>
+</tr>
+<tr>
+<td>
+Fennel seed
+</td>
+<td>
+Condiments
+</td>
+<td>
+$10.75
+</td>
+<td>
+<img alt="Fennel seed" src="../Content/img/save.svg?product=6" style="width:16px">
+</td>
+</tr>
+<tr>
+<td>
+Cajun seasoning
+</td>
+<td>
+Condiments
+</td>
+<td>
+$7.00
+</td>
+<td>
+<img alt="Cajun seasoning" src="../Content/img/save.svg?product=3" style="width:16px">
+</td>
+</tr>
+<tr>
+<td colspan="4">
+<a href="javascript:__doPostBack('ctl00$MainContent$gvLinq$ctl07$lnkPrev','')" id="MainContent_gvLinq_lnkPrev">
+Newer
+</a>
+page 2
+<a href="javascript:__doPostBack('ctl00$MainContent$gvLinq$ctl07$lnkNext','')" id="MainContent_gvLinq_lnkNext">
+Older
+</a>
+</td>
+</tr>
+</table>
+</div>
+</div>
+<div class="card">
+<h2>
+<i class="fa-solid fa-sitemap">
+</i>
+SiteMapDataSource
+</h2>
+<ul id="MainContent_blSections">
+<li>
+Standard
+</li>
+<li>
+Data
+</li>
+<li>
+Validation
+</li>
+<li>
+Navigation
+</li>
+<li>
+Login
+</li>
+<li>
+AJAX
+</li>
+<li>
+HTML controls
+</li>
+<li>
+Web Parts
+</li>
+<li>
+Framework
+</li>
+</ul>
+</div>
+</div>
+</div>
+</main>
+<footer class="foot">
+Classic ASP.NET Web Forms reference application
+</footer>
+</div>
+</form>
+</body>
+</html>

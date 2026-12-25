@@ -1,0 +1,858 @@
+HTTP 200 /Standard/CalendarDemo.aspx
+<!doctype>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta content="width=device-width, initial-scale=1" name="viewport">
+<title>
+Calendar
+</title>
+<link href="../Content/fontawesome/css/all.min.css" rel="stylesheet">
+<link href="../Content/css/admin.css" rel="stylesheet">
+</head>
+<body>
+<form action="./CalendarDemo.aspx" id="form1" method="post">
+<div class="aspNetHidden">
+<input id="__EVENTTARGET" name="__EVENTTARGET" type="hidden" value="">
+<input id="__EVENTARGUMENT" name="__EVENTARGUMENT" type="hidden" value="">
+</div>
+<script type="text/javascript">
+[postback script]
+</script>
+<div class="aspNetHidden">
+</div>
+<input aria-label="Toggle navigation" class="nav-toggle" id="navToggle" type="checkbox">
+<aside class="sidebar">
+<a class="brand" href="../Default.aspx" id="lnkBrand">
+<i class="fa-solid fa-layer-group">
+</i>
+<span>
+Classic Admin
+</span>
+</a>
+<nav class="nav">
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-cube">
+</i>
+Standard
+</h2>
+<ul>
+<li>
+<a href="/Standard/Buttons.aspx" id="rptSections_rptPages_0_lnkPage_0">
+Buttons and links
+</a>
+</li>
+<li>
+<a href="/Standard/TextInputs.aspx" id="rptSections_rptPages_0_lnkPage_1">
+Text and labels
+</a>
+</li>
+<li>
+<a href="/Standard/Lists.aspx" id="rptSections_rptPages_0_lnkPage_2">
+Lists and choices
+</a>
+</li>
+<li>
+<a href="/Standard/Containers.aspx" id="rptSections_rptPages_0_lnkPage_3">
+Containers
+</a>
+</li>
+<li>
+<a href="/Standard/Media.aspx" id="rptSections_rptPages_0_lnkPage_4">
+Images and content
+</a>
+</li>
+<li>
+<a class="active" href="/Standard/CalendarDemo.aspx" id="rptSections_rptPages_0_lnkPage_5">
+Calendar
+</a>
+</li>
+<li>
+<a href="/Standard/WizardDemo.aspx" id="rptSections_rptPages_0_lnkPage_6">
+Wizard
+</a>
+</li>
+<li>
+<a href="/Standard/Upload.aspx" id="rptSections_rptPages_0_lnkPage_7">
+File upload
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-table">
+</i>
+Data
+</h2>
+<ul>
+<li>
+<a href="/Data/Grid.aspx" id="rptSections_rptPages_1_lnkPage_0">
+GridView
+</a>
+</li>
+<li>
+<a href="/Data/Records.aspx" id="rptSections_rptPages_1_lnkPage_1">
+DetailsView and FormView
+</a>
+</li>
+<li>
+<a href="/Data/Repeaters.aspx" id="rptSections_rptPages_1_lnkPage_2">
+Repeater and DataList
+</a>
+</li>
+<li>
+<a href="/Data/Listing.aspx" id="rptSections_rptPages_1_lnkPage_3">
+ListView and DataPager
+</a>
+</li>
+<li>
+<a href="/Data/Legacy.aspx" id="rptSections_rptPages_1_lnkPage_4">
+DataGrid
+</a>
+</li>
+<li>
+<a href="/Data/Sources.aspx" id="rptSections_rptPages_1_lnkPage_5">
+Data sources
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-circle-check">
+</i>
+Validation
+</h2>
+<ul>
+<li>
+<a href="/Validation/Validators.aspx" id="rptSections_rptPages_2_lnkPage_0">
+Validators
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-compass">
+</i>
+Navigation
+</h2>
+<ul>
+<li>
+<a href="/Navigation/Menus.aspx" id="rptSections_rptPages_3_lnkPage_0">
+Menu and SiteMapPath
+</a>
+</li>
+<li>
+<a href="/Navigation/Trees.aspx" id="rptSections_rptPages_3_lnkPage_1">
+TreeView
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-user-lock">
+</i>
+Login
+</h2>
+<ul>
+<li>
+<a href="/Account/Login.aspx" id="rptSections_rptPages_4_lnkPage_0">
+Login
+</a>
+</li>
+<li>
+<a href="/Account/Status.aspx" id="rptSections_rptPages_4_lnkPage_1">
+Login status
+</a>
+</li>
+<li>
+<a href="/Account/Register.aspx" id="rptSections_rptPages_4_lnkPage_2">
+Register
+</a>
+</li>
+<li>
+<a href="/Account/Password.aspx" id="rptSections_rptPages_4_lnkPage_3">
+Change password
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-arrows-rotate">
+</i>
+AJAX
+</h2>
+<ul>
+<li>
+<a href="/Ajax/Panels.aspx" id="rptSections_rptPages_5_lnkPage_0">
+UpdatePanel
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-code">
+</i>
+HTML controls
+</h2>
+<ul>
+<li>
+<a href="/Html/HtmlControls.aspx" id="rptSections_rptPages_6_lnkPage_0">
+HTML server controls
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-table-cells-large">
+</i>
+Web Parts
+</h2>
+<ul>
+<li>
+<a href="/Portal/Parts.aspx" id="rptSections_rptPages_7_lnkPage_0">
+Web Parts
+</a>
+</li>
+</ul>
+</div>
+<div class="nav-section">
+<h2>
+<i class="fa-solid fa-gears">
+</i>
+Framework
+</h2>
+<ul>
+<li>
+<a href="/Framework/Composition.aspx" id="rptSections_rptPages_8_lnkPage_0">
+Composition
+</a>
+</li>
+<li>
+<a href="/Framework/State.aspx" id="rptSections_rptPages_8_lnkPage_1">
+State
+</a>
+</li>
+<li>
+<a href="/Framework/Lifecycle.aspx" id="rptSections_rptPages_8_lnkPage_2">
+Page lifecycle
+</a>
+</li>
+<li>
+<a href="/Framework/Expressions.aspx" id="rptSections_rptPages_8_lnkPage_3">
+Inline expressions
+</a>
+</li>
+<li>
+<a href="/Framework/Runtime.aspx" id="rptSections_rptPages_8_lnkPage_4">
+Runtime services
+</a>
+</li>
+</ul>
+</div>
+</nav>
+</aside>
+<div class="shell">
+<header class="topbar">
+<label class="nav-button" for="navToggle">
+<i class="fa-solid fa-bars">
+</i>
+</label>
+<span class="crumbs" id="smpCrumbs">
+<a href="#smpCrumbs_SkipLink" style="height:1px;left:-10000px;overflow:hidden;position:absolute;top:auto;width:1px">
+Skip Navigation Links
+</a>
+<span>
+<a href="/Default.aspx" title="A working tour of every classic ASP.NET Web Forms control.">
+Dashboard
+</a>
+</span>
+<span>
+/
+</span>
+<span>
+<a>
+Standard
+</a>
+</span>
+<span>
+/
+</span>
+<span>
+Calendar
+</span>
+<a id="smpCrumbs_SkipLink">
+</a>
+</span>
+<div class="user">
+<i class="fa-regular fa-circle-user">
+</i>
+<span>
+Guest
+</span>
+<a href="javascript:__doPostBack('ctl00$lsUser$ctl02','')" id="lsUser">
+Sign in
+</a>
+</div>
+</header>
+<main class="content">
+<div class="page-head">
+<h1>
+Calendar
+</h1>
+<span class="lede" id="lblDescription">
+Date selection, month navigation and per-day rendering.
+</span>
+</div>
+<div class="cols">
+<div class="card">
+<h2>
+<i class="fa-regular fa-calendar">
+</i>
+Day, week and month selection
+</h2>
+<table cellpadding="2" cellspacing="0" class="calendar" id="MainContent_calMain" style="border-collapse:collapse;border-style:solid;border-width:1px" title="Calendar">
+<tr>
+<td colspan="8" style="background-color:white">
+<table cellspacing="0" class="calendar" style="border-collapse:collapse;font-weight:bold;width:100%">
+<tr>
+<td style="width:15%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','V9163')" style="color:black" title="Go to the previous month">
+<
+</a>
+</td>
+<td align="center" style="width:70%">
+March 2025
+</td>
+<td align="right" style="width:15%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','V9222')" style="color:black" title="Go to the next month">
+>
+</a>
+</td>
+</tr>
+</table>
+</td>
+</tr>
+<tr>
+<td align="center">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','R919131')" style="color:black" title="Select the whole month">
+>>
+</a>
+</td>
+<th abbr="Monday" align="center" scope="col" style="color:gray">
+Mon
+</th>
+<th abbr="Tuesday" align="center" scope="col" style="color:gray">
+Tue
+</th>
+<th abbr="Wednesday" align="center" scope="col" style="color:gray">
+Wed
+</th>
+<th abbr="Thursday" align="center" scope="col" style="color:gray">
+Thu
+</th>
+<th abbr="Friday" align="center" scope="col" style="color:gray">
+Fri
+</th>
+<th abbr="Saturday" align="center" scope="col" style="color:gray">
+Sat
+</th>
+<th abbr="Sunday" align="center" scope="col" style="color:gray">
+Sun
+</th>
+</tr>
+<tr>
+<td align="center" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','R918607')" style="color:black" title="Select week 1">
+>
+</a>
+</td>
+<td align="center" class="other" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9186')" style="color:black" title="February 24">
+24
+</a>
+</td>
+<td align="center" class="other" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9187')" style="color:black" title="February 25">
+25
+</a>
+</td>
+<td align="center" class="other" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9188')" style="color:black" title="February 26">
+26
+</a>
+</td>
+<td align="center" class="other" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9189')" style="color:black" title="February 27">
+27
+</a>
+</td>
+<td align="center" class="other" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9190')" style="color:black" title="February 28">
+28
+</a>
+</td>
+<td align="center" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9191')" style="color:black" title="March 1">
+1
+</a>
+</td>
+<td align="center" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9192')" style="color:black" title="March 2">
+2
+</a>
+</td>
+</tr>
+<tr>
+<td align="center" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','R919307')" style="color:black" title="Select week 2">
+>
+</a>
+</td>
+<td align="center" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9193')" style="color:black" title="March 3">
+3
+</a>
+</td>
+<td align="center" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9194')" style="color:black" title="March 4">
+4
+</a>
+</td>
+<td align="center" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9195')" style="color:black" title="March 5">
+5
+</a>
+</td>
+<td align="center" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9196')" style="color:black" title="March 6">
+6
+</a>
+</td>
+<td align="center" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9197')" style="color:black" title="March 7">
+7
+</a>
+</td>
+<td align="center" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9198')" style="color:black" title="March 8">
+8
+</a>
+</td>
+<td align="center" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9199')" style="color:black" title="March 9">
+9
+</a>
+</td>
+</tr>
+<tr>
+<td align="center" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','R920007')" style="color:black" title="Select week 3">
+>
+</a>
+</td>
+<td align="center" class="picked" style="background-color:silver;color:white;width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9200')" style="color:white" title="March 10">
+10
+</a>
+</td>
+<td align="center" class="picked" style="background-color:silver;color:white;width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9201')" style="color:white" title="March 11">
+11
+</a>
+</td>
+<td align="center" class="picked" style="background-color:silver;color:white;width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9202')" style="color:white" title="March 12">
+12
+</a>
+</td>
+<td align="center" class="picked" style="background-color:silver;color:white;width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9203')" style="color:white" title="March 13">
+13
+</a>
+</td>
+<td align="center" class="picked" style="background-color:silver;color:white;width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9204')" style="color:white" title="March 14">
+14
+</a>
+</td>
+<td align="center" class="picked" style="background-color:silver;color:white;width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9205')" style="color:white" title="March 15">
+15
+</a>
+</td>
+<td align="center" class="picked" style="background-color:silver;color:white;width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9206')" style="color:white" title="March 16">
+16
+</a>
+</td>
+</tr>
+<tr>
+<td align="center" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','R920707')" style="color:black" title="Select week 4">
+>
+</a>
+</td>
+<td align="center" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9207')" style="color:black" title="March 17">
+17
+</a>
+</td>
+<td align="center" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9208')" style="color:black" title="March 18">
+18
+</a>
+</td>
+<td align="center" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9209')" style="color:black" title="March 19">
+19
+</a>
+</td>
+<td align="center" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9210')" style="color:black" title="March 20">
+20
+</a>
+</td>
+<td align="center" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9211')" style="color:black" title="March 21">
+21
+</a>
+</td>
+<td align="center" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9212')" style="color:black" title="March 22">
+22
+</a>
+</td>
+<td align="center" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9213')" style="color:black" title="March 23">
+23
+</a>
+</td>
+</tr>
+<tr>
+<td align="center" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','R921407')" style="color:black" title="Select week 5">
+>
+</a>
+</td>
+<td align="center" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9214')" style="color:black" title="March 24">
+24
+</a>
+</td>
+<td align="center" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9215')" style="color:black" title="March 25">
+25
+</a>
+</td>
+<td align="center" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9216')" style="color:black" title="March 26">
+26
+</a>
+</td>
+<td align="center" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9217')" style="color:black" title="March 27">
+27
+</a>
+</td>
+<td align="center" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9218')" style="color:black" title="March 28">
+28
+</a>
+</td>
+<td align="center" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9219')" style="color:black" title="March 29">
+29
+</a>
+</td>
+<td align="center" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9220')" style="color:black" title="March 30">
+30
+</a>
+</td>
+</tr>
+<tr>
+<td align="center" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','R922107')" style="color:black" title="Select week 6">
+>
+</a>
+</td>
+<td align="center" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9221')" style="color:black" title="March 31">
+31
+</a>
+</td>
+<td align="center" class="other" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9222')" style="color:black" title="April 1">
+1
+</a>
+</td>
+<td align="center" class="other" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9223')" style="color:black" title="April 2">
+2
+</a>
+</td>
+<td align="center" class="other" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9224')" style="color:black" title="April 3">
+3
+</a>
+</td>
+<td align="center" class="other" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9225')" style="color:black" title="April 4">
+4
+</a>
+</td>
+<td align="center" class="other" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9226')" style="color:black" title="April 5">
+5
+</a>
+</td>
+<td align="center" class="other" style="width:12%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calMain','9227')" style="color:black" title="April 6">
+6
+</a>
+</td>
+</tr>
+</table>
+</div>
+<div class="card">
+<h2>
+<i class="fa-regular fa-calendar-check">
+</i>
+Custom day rendering
+</h2>
+<table cellpadding="2" cellspacing="0" id="MainContent_calCustom" rules="all" style="border-collapse:collapse;border-style:solid;border-width:1px" title="Calendar">
+<caption>
+Holidays
+</caption>
+<tr>
+<td colspan="7" style="background-color:silver">
+<table cellspacing="0" style="border-collapse:collapse;width:100%">
+<tr>
+<td style="width:15%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calCustom','V9132')" style="color:black" title="Go to the previous month">
+Jan
+</a>
+</td>
+<td align="center" style="width:70%">
+February
+</td>
+<td align="right" style="width:15%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calCustom','V9191')" style="color:black" title="Go to the next month">
+Mar
+</a>
+</td>
+</tr>
+</table>
+</td>
+</tr>
+<tr>
+<th abbr="Sunday" align="center" scope="col">
+S
+</th>
+<th abbr="Monday" align="center" scope="col">
+M
+</th>
+<th abbr="Tuesday" align="center" scope="col">
+T
+</th>
+<th abbr="Wednesday" align="center" scope="col">
+W
+</th>
+<th abbr="Thursday" align="center" scope="col">
+T
+</th>
+<th abbr="Friday" align="center" scope="col">
+F
+</th>
+<th abbr="Saturday" align="center" scope="col">
+S
+</th>
+</tr>
+<tr>
+<td align="center" style="width:14%">
+</td>
+<td align="center" style="width:14%">
+</td>
+<td align="center" style="width:14%">
+</td>
+<td align="center" style="width:14%">
+</td>
+<td align="center" style="width:14%">
+</td>
+<td align="center" style="width:14%">
+</td>
+<td align="center" style="color:gray;width:14%">
+1
+</td>
+</tr>
+<tr>
+<td align="center" style="color:gray;width:14%">
+2
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calCustom','9165')" style="color:black" title="February 3">
+3
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calCustom','9166')" style="color:black" title="February 4">
+4
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calCustom','9167')" style="color:black" title="February 5">
+5
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calCustom','9168')" style="color:black" title="February 6">
+6
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calCustom','9169')" style="color:black" title="February 7">
+7
+</a>
+</td>
+<td align="center" style="color:gray;width:14%">
+8
+</td>
+</tr>
+<tr>
+<td align="center" style="color:gray;width:14%">
+9
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calCustom','9172')" style="color:black" title="February 10">
+10
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calCustom','9173')" style="color:black" title="February 11">
+11
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calCustom','9174')" style="color:black" title="February 12">
+12
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calCustom','9175')" style="color:black" title="February 13">
+13
+</a>
+</td>
+<td align="center" style="background-color:lightyellow;color:white;width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calCustom','9176')" style="color:white" title="February 14">
+14
+</a>
+<br>
+Review
+</td>
+<td align="center" style="color:gray;width:14%">
+15
+</td>
+</tr>
+<tr>
+<td align="center" style="color:gray;width:14%">
+16
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calCustom','9179')" style="color:black" title="February 17">
+17
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calCustom','9180')" style="color:black" title="February 18">
+18
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calCustom','9181')" style="color:black" title="February 19">
+19
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calCustom','9182')" style="color:black" title="February 20">
+20
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calCustom','9183')" style="color:black" title="February 21">
+21
+</a>
+</td>
+<td align="center" style="color:gray;width:14%">
+22
+</td>
+</tr>
+<tr>
+<td align="center" style="color:gray;width:14%">
+23
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calCustom','9186')" style="color:black" title="February 24">
+24
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calCustom','9187')" style="color:black" title="February 25">
+25
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calCustom','9188')" style="color:black" title="February 26">
+26
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calCustom','9189')" style="color:black" title="February 27">
+27
+</a>
+</td>
+<td align="center" style="width:14%">
+<a href="javascript:__doPostBack('ctl00$MainContent$calCustom','9190')" style="color:black" title="February 28">
+28
+</a>
+</td>
+<td align="center" style="width:14%">
+</td>
+</tr>
+<tr>
+<td align="center" style="width:14%">
+</td>
+<td align="center" style="width:14%">
+</td>
+<td align="center" style="width:14%">
+</td>
+<td align="center" style="width:14%">
+</td>
+<td align="center" style="width:14%">
+</td>
+<td align="center" style="width:14%">
+</td>
+<td align="center" style="width:14%">
+</td>
+</tr>
+</table>
+</div>
+</div>
+<span class="result" id="MainContent_lblDates">
+Selected 7 days from 3/10/2025 to 3/16/2025
+</span>
+</main>
+<footer class="foot">
+Classic ASP.NET Web Forms reference application
+</footer>
+</div>
+</form>
+</body>
+</html>

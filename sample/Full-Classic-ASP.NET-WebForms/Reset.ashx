@@ -1,0 +1,1 @@
+<%@ WebHandler Language="C#" CodeBehind="Reset.ashx.cs" Class="ClassASPNET.ResetHandler" %>

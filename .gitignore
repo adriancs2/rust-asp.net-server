@@ -1,0 +1,13 @@
+/target/
+/target-smoke/
+/.shadow/
+*.exe
+*.pdb
+sites.json
+/sample/**/obj/
+/sample/**/.vs/
+/sample/**/App_Data/sample.db
+# Only the application DLL is kept: it runs without .NET and without a build.
+/sample/**/bin/*
+!/sample/**/bin/ClassASPNET.dll
+*.csproj.user
