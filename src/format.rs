@@ -60,7 +60,7 @@ fn fixed(d: Decimal, digits: usize, grouped: bool) -> (bool, String) {
     let (i, f) = s.split_once('.').unwrap_or((&s, ""));
     let i = if grouped { group(i) } else { i.to_string() };
     let out = if digits == 0 { i } else { format!("{}.{:0<w$}", i, f, w = digits) };
-    (neg && r.mant != 0, out)
+    (neg && r.mant() != 0, out)
 }
 
 fn is_custom(fmt: &str) -> bool {
@@ -127,9 +127,9 @@ fn plain(v: &Value) -> String {
 
 fn custom_number(d: Decimal, fmt: &str) -> String {
     let sections: Vec<&str> = fmt.split(';').collect();
-    let (f, d) = if d.mant < 0 && sections.len() > 1 {
+    let (f, d) = if d.mant() < 0 && sections.len() > 1 {
         (sections[1], d.neg())
-    } else if d.mant == 0 && sections.len() > 2 {
+    } else if d.mant() == 0 && sections.len() > 2 {
         (sections[2], d)
     } else {
         (sections[0], d)
@@ -180,6 +180,102 @@ pub fn days_in_month(y: i64, m: i64) -> i64 {
         4 | 6 | 9 | 11 => 30,
         _ => 31,
     }
+}
+
+/// DateTime.ToString(format) for a value with a kind: "o", "K" and "z" show the offset.
+pub fn date_kind(ticks: i64, kind: u8, fmt: &str) -> String {
+    use crate::datetime::{to_utc, LOCAL, UTC};
+    let minutes = |t: i64| (t - to_utc(t)) / (60 * TICKS_PER_SEC);
+    let offset = |m: i64| format!("{}{:02}:{:02}", if m < 0 { '-' } else { '+' }, m.abs() / 60, m.abs() % 60);
+    match fmt {
+        "o" | "O" => format!("{}{}", date(ticks, "o"), match kind { UTC => "Z".into(), LOCAL => offset(minutes(ticks)), _ => String::new() }),
+        "U" => date(if kind == UTC { ticks } else { to_utc(ticks) }, "F"),
+        _ if fmt.len() > 1 && fmt.contains(['K', 'z']) => {
+            let k = match kind { UTC => "Z".into(), LOCAL => offset(minutes(ticks)), _ => String::new() };
+            let z = offset(if kind == UTC { 0 } else { minutes(ticks) });
+            date(ticks, &fmt.replace('K', &format!("'{}'", k)).replace("zzz", &format!("'{}'", z)).replace("zz", &format!("'{}'", &z[..3])))
+        }
+        _ => date(ticks, fmt),
+    }
+}
+
+/// DateTime.Parse with DateTimeStyles: a text with "Z" or an offset names a moment.
+pub fn parse_date_styled(s: &str, styles: i32) -> Option<(i64, u8)> {
+    use crate::datetime::{to_local, LOCAL, UTC};
+    let s = s.trim();
+    let (body, minutes) = if let Some(b) = s.strip_suffix('Z').or_else(|| s.strip_suffix(" GMT")) { (b, Some(0)) } else {
+        let n = s.len();
+        let b = s.as_bytes();
+        if n > 16 && matches!(b[n - 6], b'+' | b'-') && b[n - 3] == b':' {
+            let m = s[n - 5..n - 3].parse::<i64>().ok()? * 60 + s[n - 2..].parse::<i64>().ok()?;
+            (&s[..n - 6], Some(if b[n - 6] == b'-' { -m } else { m }))
+        } else { (s, None) }
+    };
+    let t = parse_date(body).or_else(|| parse_named(body))?;
+    let utc = match minutes { Some(m) => Some(t - m * 60 * TICKS_PER_SEC), None if styles & 64 != 0 => Some(t), None if styles & 32 != 0 && styles & 16 != 0 => Some(crate::datetime::to_utc(t)), None => None };
+    Some(match utc {
+        None => (t, if styles & 32 != 0 { LOCAL } else { 0 }),
+        Some(u) if styles & 16 != 0 || styles & 128 != 0 && minutes == Some(0) => (u, UTC),
+        Some(u) => (to_local(u), LOCAL),
+    })
+}
+
+/// DateTime.ParseExact with a custom format.
+pub fn parse_exact(s: &str, fmt: &str) -> Option<i64> {
+    let (t, f): (Vec<char>, Vec<char>) = (s.trim().chars().collect(), match fmt { "s" => "yyyy-MM-ddTHH:mm:ss", "u" => "yyyy-MM-dd HH:mm:ssZ", "o" | "O" => "yyyy-MM-ddTHH:mm:ss.FFFFFFFK", "r" | "R" => "ddd, dd MMM yyyy HH:mm:ss GMT", f if f.len() > 1 => f, _ => return None }.chars().collect());
+    let (mut i, mut p) = (0, 0);
+    let (mut y, mut mo, mut d, mut h, mut mi, mut sec, mut frac, mut pm) = (1i64, 1i64, 1i64, 0i64, 0i64, 0i64, 0i64, None);
+    while i < f.len() {
+        let c = f[i];
+        let n = f[i..].iter().take_while(|x| **x == c).count();
+        let mut number = |min: usize, max: usize| -> Option<(i64, usize)> {
+            let k = t[p.min(t.len())..].iter().take(max).take_while(|c| c.is_ascii_digit()).count();
+            if k < min { return None; }
+            let v = t[p..p + k].iter().collect::<String>().parse().unwrap_or(0);
+            p += k;
+            Some((v, k))
+        };
+        match c {
+            'y' => { let (v, k) = number(if n > 2 { 4 } else { n.min(2) }, if n > 2 { 4 } else { 2 })?; y = if k <= 2 && n <= 2 { v + if v < 30 { 2000 } else { 1900 } } else { v }; }
+            'M' if n <= 2 => mo = number(n, 2)?.0,
+            'd' if n <= 2 => d = number(n, 2)?.0,
+            'H' | 'h' => h = number(n.min(2), 2)?.0,
+            'm' => mi = number(n.min(2), 2)?.0,
+            's' => sec = number(n.min(2), 2)?.0,
+            'f' | 'F' => if let Some((v, k)) = number(if c == 'f' { n } else { 0 }, n) { frac = v * 10i64.pow(7 - k.min(7) as u32); },
+            'M' | 'd' => {
+                let word: String = t[p.min(t.len())..].iter().take_while(|c| c.is_alphabetic()).collect();
+                if word.len() < 3 { return None; }
+                if c == 'M' { mo = MONTHS.iter().position(|m| m[..3].eq_ignore_ascii_case(&word[..3]))? as i64 + 1; }
+                p += word.chars().count();
+            }
+            't' => { pm = Some(t.get(p)?.eq_ignore_ascii_case(&'P')); p += n.min(2); }
+            'K' | 'z' => { if t.get(p) == Some(&'Z') { p += 1; } else if matches!(t.get(p), Some('+' | '-')) { p = (p + 6).min(t.len()); } }
+            '\'' | '"' => {
+                let end = f[i + 1..].iter().position(|x| *x == c)?;
+                for q in &f[i + 1..i + 1 + end] { if t.get(p) != Some(q) { return None; } p += 1; }
+                i += end + 2;
+                continue;
+            }
+            '\\' => { if t.get(p) != f.get(i + 1) { return None; } p += 1; i += 2; continue; }
+            _ => { for _ in 0..n { if t.get(p) != Some(&c) && !(c == '/' && t.get(p) == Some(&'-')) { return None; } p += 1; } }
+        }
+        i += n;
+    }
+    if p != t.len() || !(1..=12).contains(&mo) || d < 1 || d > days_in_month(y, mo) || h > 23 || mi > 59 || sec > 59 { return None; }
+    if let Some(pm) = pm { h = h % 12 + if pm { 12 } else { 0 }; }
+    Some(ymd_to_ticks(y, mo, d) + (h * 3600 + mi * 60 + sec) * TICKS_PER_SEC + frac)
+}
+
+/// `Tue, 01 Dec 2026 10:00:00`, `1 December 2026`, `Dec 1, 2026 10:00 PM`
+fn parse_named(s: &str) -> Option<i64> {
+    let words: Vec<&str> = s.split([' ', ',']).filter(|w| !w.is_empty()).collect();
+    let at = words.iter().position(|w| w.len() >= 3 && MONTHS.iter().any(|m| m.len() >= w.len() && m[..w.len()].eq_ignore_ascii_case(w)))?;
+    let month = MONTHS.iter().position(|m| m[..3].eq_ignore_ascii_case(&words[at][..3]))? + 1;
+    let day_before = at > 0 && words[at - 1].parse::<u32>().is_ok();
+    let (day, year) = if day_before { (words[at - 1], *words.get(at + 1)?) } else { (*words.get(at + 1)?, *words.get(at + 2)?) };
+    let rest = words[at + if day_before { 2 } else { 3 }..].join(" ");
+    parse_date(format!("{}-{}-{} {}", year, month, day, rest).trim())
 }
 
 pub fn date(ticks: i64, fmt: &str) -> String {
@@ -275,6 +371,37 @@ pub fn timespan(t: i64) -> String {
     out
 }
 
+/// TimeSpan.ToString(format): "c", "g", "G" or a custom pattern, which shows no sign.
+pub fn timespan_as(t: i64, f: &str) -> String {
+    let a = t.unsigned_abs() as i64;
+    let (d, h, m, s, frac) = (a / TICKS_PER_DAY, a / (3600 * TICKS_PER_SEC) % 24, a / (60 * TICKS_PER_SEC) % 60, a / TICKS_PER_SEC % 60, a % TICKS_PER_SEC);
+    let sign = if t < 0 { "-" } else { "" };
+    match f {
+        "" | "c" | "t" | "T" => return timespan(t),
+        "g" => return format!("{}{}{}:{:02}:{:02}{}", sign, if d > 0 { format!("{}:", d) } else { String::new() }, h, m, s, if frac > 0 { format!(".{:07}", frac).trim_end_matches('0').to_string() } else { String::new() }),
+        "G" => return format!("{}{}:{:02}:{:02}:{:02}.{:07}", sign, d, h, m, s, frac),
+        _ => {}
+    }
+    let c: Vec<char> = f.chars().collect();
+    let (mut out, mut i) = (String::new(), 0);
+    while i < c.len() {
+        let n = c[i..].iter().take_while(|x| **x == c[i]).count();
+        match c[i] {
+            'd' => out.push_str(&format!("{:0n$}", d)),
+            'h' => out.push_str(&format!("{:0n$}", h)),
+            'm' => out.push_str(&format!("{:0n$}", m)),
+            's' => out.push_str(&format!("{:0n$}", s)),
+            'f' | 'F' => { let t = &format!("{:07}", frac)[..n.min(7)]; out.push_str(if c[i] == 'F' { t.trim_end_matches('0') } else { t }); }
+            '\\' => { if let Some(x) = c.get(i + 1) { out.push(*x); } i += 2; continue; }
+            '%' => { i += 1; continue; }
+            q @ ('\'' | '"') => { i += 1; while i < c.len() && c[i] != q { out.push(c[i]); i += 1; } i += 1; continue; }
+            x => { out.push(x); i += 1; continue; }
+        }
+        i += n;
+    }
+    out
+}
+
 pub fn parse_date(s: &str) -> Option<i64> {
     let s = s.trim().trim_end_matches('Z');
     let (date, time) = match s.find([' ', 'T']) {
@@ -319,7 +446,7 @@ pub fn value(v: &Value, fmt: &str) -> Option<String> {
     Some(match v {
         Value::I4(_) | Value::I8(_) | Value::R8(_) | Value::Dec(_) => number(v, fmt),
         Value::Obj(o) => match &*o.lock().unwrap() {
-            ObjData::DateTime(t) => date(*t, fmt),
+            ObjData::DateTime(t, k) => date_kind(*t, *k, fmt),
             ObjData::TimeSpan(t) => timespan(*t),
             _ => return None,
         },

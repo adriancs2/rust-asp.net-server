@@ -12545,3 +12545,12 @@ T System.Xml.XPath.XPathException|System.SystemException||x
 T System.Xml.XmlException|System.SystemException||x
 T System.Xml.Xsl.XsltCompileException|System.Xml.Xsl.XsltException||x
 T System.Xml.Xsl.XsltException|System.SystemException||x
+T System.Threading.Tasks.TaskStatus|System.Enum||e
+V Created|0
+V WaitingForActivation|1
+V WaitingToRun|2
+V Running|3
+V WaitingForChildrenToComplete|4
+V RanToCompletion|5
+V Canceled|6
+V Faulted|7

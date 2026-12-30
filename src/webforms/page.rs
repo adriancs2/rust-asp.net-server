@@ -3,13 +3,13 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use rusthttp::web::static_files;
-use rusthttp::{ambient, HttpContext, HttpCookie, Request, Response, SameSite};
+use rusthttp::{ambient, HttpContext, Request, Response};
 
 use super::parser::{self, Node};
 use super::tree::{self, add_child, event_args, hook, init_rec, is, kids, load_rec, load_state, make, prerender_rec, raise, short, unique_id, R};
 use super::{data, render, script, services, state, validate, Scripts};
 use crate::obj;
-use crate::value::{ObjData, Value};
+use crate::value::{ObjData, Value, ObjRef};
 use crate::vm::{Vm, ABORT, EX};
 
 enum Outcome {
@@ -20,17 +20,46 @@ enum Outcome {
 
 pub fn handle_request(ctx: &mut HttpContext, vm: &Arc<Mutex<Vm>>, app_root: &Path) {
     let outcome = ambient::enter(ctx, || {
-        let mut guard = vm.lock().unwrap_or_else(|p| p.into_inner());
-        serve(&mut guard)
+        crate::threads::request(vm, |vm| {
+            let o = serve(vm);
+            vm.report_profile(&Request::raw_url());
+            o
+        })
     });
     match outcome {
         Outcome::Done => {}
-        Outcome::Static if static_files::try_serve(ctx, app_root) => {}
+        Outcome::Static if serve_static(ctx, app_root) => {}
         _ => {
             ctx.response.status_code = 404;
             ctx.response.content_type = "text/html; charset=utf-8".into();
             ctx.response.write("<!DOCTYPE html><html><head><title>The resource cannot be found.</title></head><body><h1>Server Error in '/' Application.</h1><h2><i>The resource cannot be found.</i></h2></body></html>");
         }
+    }
+}
+
+fn serve_static(ctx: &mut HttpContext, root: &Path) -> bool {
+    // Browsers keep these files as long as web.config allows.
+    let old = std::mem::replace(&mut ctx.response.cache_control, CLIENT_CACHE.get().cloned().flatten());
+    let sent = static_files::try_serve(ctx, root);
+    if !sent { ctx.response.cache_control = old; }
+    sent
+}
+
+/// Cache-Control of static files, from system.webServer/staticContent/clientCache.
+static CLIENT_CACHE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+fn client_cache(vm: &mut Vm) -> Option<String> {
+    let cfg = services::config(vm);
+    let c = cfg.select("system.webServer/staticContent/clientCache").into_iter().next()?;
+    let custom = c.attr("cacheControlCustom").filter(|t| !t.is_empty()).map(|t| format!("{},", t)).unwrap_or_default();
+    match c.attr("cacheControlMode").unwrap_or("") {
+        "DisableCache" => Some("no-cache".into()),
+        "UseMaxAge" => {
+            let (days, clock) = c.attr("cacheControlMaxAge").unwrap_or("1.00:00:00").split_once('.').unwrap_or(("0", c.attr("cacheControlMaxAge").unwrap_or("0")));
+            let seconds = clock.split(':').fold(0u64, |n, p| n * 60 + p.trim().parse::<u64>().unwrap_or(0));
+            Some(format!("{}max-age={}", custom, days.trim().parse::<u64>().unwrap_or(0) * 86_400 + seconds))
+        }
+        _ => None,
     }
 }
 
@@ -60,8 +89,12 @@ pub fn start_application(vm: &mut Vm) {
         return;
     }
     vm.web.started = true;
+    let cache = client_cache(vm);
+    let _ = CLIENT_CACHE.set(cache);
+    if let Some(k) = services::setting(vm, "system.web/machineKey", "validationKey").filter(|k| !k.to_ascii_lowercase().contains("autogenerate")) { state::set_machine_key(&k); }
     vm.web.application = Value::new_map(true);
     vm.web.cache = Value::new_map(false);
+    vm.web.request_items = Value::new_map(false);
     let global = vm.asm.type_defs.iter().map(|t| t.full_name.clone()).find(|t| vm.is_type(t, "System.Web.HttpApplication"));
     if let Some(g) = global {
         match vm.new_object(&g, vec![]) {
@@ -72,15 +105,96 @@ pub fn start_application(vm: &mut Vm) {
     if let Err(e) = application_event(vm, "Application_Start") {
         eprintln!("Application_Start failed: {}", e);
     }
+    init_http_modules(vm);
+}
+
+fn init_http_modules(vm: &mut Vm) {
+    let app = vm.web.global.clone();
+    if app.is_null() {
+        return;
+    }
+    let cfg = services::config(vm);
+    let mut mods: Vec<(String, String, bool)> = Vec::new();
+    let every = services::flag(vm, "system.webServer/modules", "runAllManagedModulesForAllRequests");
+    for m in cfg.select("system.webServer/modules/add") {
+        if let (Some(name), Some(ty)) = (m.attr("name"), m.attr("type")) {
+            mods.push((name.to_string(), ty.to_string(), every || !m.attr("preCondition").unwrap_or("").contains("managedHandler")));
+        }
+    }
+    for (mname, raw_ty, always) in mods {
+        let class_name = raw_ty.split(',').next().unwrap_or("").trim().to_string();
+        if class_name.starts_with("System.Web.") {
+            continue;
+        }
+        let _ = vm.ensure_type(&raw_ty);
+        if !vm.is_user_type(&class_name) {
+            continue;
+        }
+        match vm.activate(&class_name) {
+            Ok(inst) => {
+                let before = event_handlers(&app);
+                if let Err(e) = vm.call_method(&inst, "Init", vec![app.clone()]) {
+                    if vm.trace_errors {
+                        eprintln!("HttpModule {}.Init failed: {}", mname, e);
+                    }
+                }
+                // Remember what a module without the condition "managedHandler" listens to: it sees plain files too.
+                for (k, list) in event_handlers(&app).into_iter().filter(|_| always) {
+                    let known = before.iter().find(|b| b.0 == k).map(|b| b.1.len()).unwrap_or(0);
+                    let key = k.replacen("$$ev:", "$$plain:", 1);
+                    let mut all = app.f(&key).items();
+                    all.extend(list.into_iter().skip(known));
+                    app.setf(&key, Value::list(all));
+                }
+            }
+            Err(e) => {
+                if vm.trace_errors {
+                    eprintln!("HttpModule {} ctor failed: {}", mname, e);
+                }
+            }
+        }
+    }
+}
+
+fn event_handlers(app: &Value) -> Vec<(String, Vec<Value>)> {
+    let Value::Obj(o) = app else { return vec![] };
+    let fields: Vec<(String, Value)> = match &*o.lock().unwrap() { ObjData::Managed { fields, .. } => fields.iter().filter(|(k, _)| k.starts_with("$$ev:")).map(|(k, v)| (k.to_string(), v.clone())).collect(), _ => vec![] };
+    fields.into_iter().map(|(k, v)| (k, v.items())).collect()
+}
+
+/// Whether ASP.NET code answers this path: pages, handlers and addresses without an extension.
+fn is_managed_path(vm: &mut Vm, path: &str) -> bool {
+    if services::flag(vm, "system.webServer/modules", "runAllManagedModulesForAllRequests") { return true; }
+    let file = path.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
+    let Some((_, ext)) = file.rsplit_once('.') else { return true };
+    matches!(ext, "aspx" | "ashx" | "asmx" | "axd" | "svc" | "cshtml" | "vbhtml" | "rem" | "soap") || mapped_handler(vm, path).is_some()
+}
+
+fn raise_app_event(vm: &mut Vm, name: &str) -> R<()> {
+    let app = vm.web.global.clone();
+    if vm.web.plain_file {
+        for d in app.f(&format!("$$plain:{}", name)).items() { vm.invoke_delegate(&d, vec![app.clone(), event_args()])?; }
+        return Ok(());
+    }
+    if !app.is_null() {
+        raise(vm, &app, name, event_args())?;
+    }
+    Ok(())
 }
 
 fn reset_request(vm: &mut Vm) {
     let w = &mut vm.web;
+    w.raw_output = false;
+    w.flushed = false;
     w.page = Value::Null;
     w.previous = Value::Null;
     w.previous_path.clear();
     w.user = None;
+    w.principal = Value::Null;
+    w.request_context = Value::Null;
+    w.handler = Value::Null;
     w.session_id.clear();
+    w.rewritten.clear();
     w.last_error = Value::Null;
     w.request_items = Value::new_map(false);
     w.async_target = None;
@@ -104,7 +218,7 @@ fn reset_page(vm: &mut Vm) {
 fn teardown(c: &Value) {
     let list = kids(c);
     if let Value::Obj(o) = c {
-        if let Ok(mut g) = o.try_lock() {
+        if let Some(mut g) = o.try_lock() {
             if let ObjData::Managed { fields, .. } = &mut *g {
                 fields.clear();
             }
@@ -118,7 +232,9 @@ fn teardown(c: &Value) {
 fn serve(vm: &mut Vm) -> Outcome {
     start_application(vm);
     vm.call_stack.clear();
+    vm.vals.clear();
     reset_request(vm);
+    for (k, v) in services::custom_headers(vm) { Response::set_header(&k, &v); }
     let path = Request::path();
     if is_private(&path) {
         return Outcome::Missing;
@@ -128,7 +244,7 @@ fn serve(vm: &mut Vm) -> Outcome {
     let nv = |c: rusthttp::NameValueCollection| obj::name_values(c.iter().map(|(k, v)| (k.to_string(), v.to_string())));
     vm.web.query = nv(Request::query_string());
     vm.web.form = nv(Request::form_collection());
-    vm.web.user = services::read_ticket(vm);
+    super::membership::authenticate(vm);
     let r = run(vm);
     let ok = match r {
         Ok(Some(o)) => return finish(vm, o),
@@ -139,15 +255,29 @@ fn serve(vm: &mut Vm) -> Outcome {
     if let Err(e) = ok {
         vm.web.last_error = vm.exception_value(&e);
         let _ = application_event(vm, "Application_Error");
+        let _ = raise_app_event(vm, "Error");
         if !vm.web.last_error.is_null() {
             error_page(vm, &e);
         }
     }
-    let _ = application_event(vm, "Application_EndRequest");
+    for e in ["LogRequest", "EndRequest", "PreSendRequestHeaders"] {
+        let _ = pipeline_event(vm, e);
+    }
     finish(vm, Outcome::Done)
 }
 
 fn finish(vm: &mut Vm, o: Outcome) -> Outcome {
+    crate::netfx::send_cookies(vm);
+    if matches!(o, Outcome::Done) {
+        let raw = vm.web.raw_output;
+        ambient::with(|c| {
+            let r = &mut c.response;
+            // A response without content has no content type.
+            if !r.headers_written() && r.buffered_len() == 0 { r.content_type.clear(); }
+            if r.cache_control.is_none() && r.headers().get("Cache-Control").is_none() { r.cache_control = Some("private".into()); }
+            if !raw && r.content_type.starts_with("text/") && !r.content_type.contains("charset") { r.content_type.push_str("; charset=utf-8"); }
+        });
+    }
     for p in [vm.web.page.clone(), vm.web.previous.clone()] {
         teardown(&p);
     }
@@ -177,9 +307,21 @@ fn resolve_path(vm: &Vm, path: &str) -> String {
 }
 
 fn run(vm: &mut Vm) -> R<Option<Outcome>> {
-    application_event(vm, "Application_BeginRequest")?;
-    application_event(vm, "Application_AuthenticateRequest")?;
+    let asked = vm.web.path.clone();
+    vm.web.plain_file = !is_managed_path(vm, &asked);
+    for e in ["BeginRequest", "AuthenticateRequest", "PostAuthenticateRequest", "AuthorizeRequest", "PostAuthorizeRequest", "ResolveRequestCache", "PostResolveRequestCache"] {
+        pipeline_event(vm, e)?;
+    }
     let path = vm.web.path.clone();
+    let mut h = std::mem::take(&mut vm.web.handler);
+    if h.is_null() { h = super::routing::handler(vm)?; }
+    if h.is_null() { if let Some(class) = mapped_handler(vm, &path) { h = vm.activate(&class)?; } }
+    if !h.is_null() {
+        let ty = vm.type_name(&h);
+        if vm.is_type(&ty, "System.Web.SessionState.IRequiresSessionState") || vm.is_type(&ty, "System.Web.SessionState.IReadOnlySessionState") { begin_session(vm)?; }
+        vm.web.page = h.clone();
+        return execute(vm, |vm| super::routing::process(vm, &h));
+    }
     let lower = path.to_ascii_lowercase();
     if lower.ends_with(".axd") {
         return Ok(Some(if script::serve_resource(&path) { Outcome::Done } else { Outcome::Missing }));
@@ -196,7 +338,7 @@ fn run(vm: &mut Vm) -> R<Option<Outcome>> {
         Response::redirect(&url);
         return Ok(None);
     }
-    if lower.ends_with(".aspx") {
+    if lower.ends_with(".aspx") && validates(vm, &path)? {
         validate_request(vm)?;
     }
     begin_session(vm)?;
@@ -205,14 +347,68 @@ fn run(vm: &mut Vm) -> R<Option<Outcome>> {
     if lower.ends_with(".ashx") {
         let page = load_file(vm, &path)?;
         let class = page.directive.get("class").cloned().unwrap_or_default();
-        let h = vm.new_object(&class, vec![])?;
-        let context = Value::obj(ObjData::HttpContextMarker);
-        vm.call_method(&h, "ProcessRequest", vec![context])?;
-        return Ok(None);
+        let h = vm.activate(&class)?;
+        return execute(vm, |vm| super::routing::process(vm, &h));
     }
-    let html = run_page(vm, &path)?;
-    Response::write(html);
+    execute(vm, |vm| {
+        let html = run_page(vm, &path)?;
+        Response::write(html);
+        Ok(())
+    })
+}
+
+/// Raises a pipeline event on the application class and on the HTTP modules.
+fn pipeline_event(vm: &mut Vm, name: &str) -> R<()> {
+    // The events of Global.asax have the condition "managedHandler" as well.
+    if !vm.web.plain_file { application_event(vm, &format!("Application_{}", name))?; }
+    raise_app_event(vm, name)
+}
+
+/// Runs the handler between the events that surround it.
+fn execute(vm: &mut Vm, handler: impl FnOnce(&mut Vm) -> R<()>) -> R<Option<Outcome>> {
+    for e in ["PostMapRequestHandler", "AcquireRequestState", "PostAcquireRequestState", "PreRequestHandlerExecute"] {
+        pipeline_event(vm, e)?;
+    }
+    handler(vm)?;
+    for e in ["PostRequestHandlerExecute", "ReleaseRequestState", "PostReleaseRequestState", "UpdateRequestCache", "PostUpdateRequestCache"] {
+        pipeline_event(vm, e)?;
+    }
     Ok(None)
+}
+
+/// The application's own handler class for a path, from system.webServer/handlers in web.config.
+fn mapped_handler(vm: &mut Vm, path: &str) -> Option<String> {
+    let file = path.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
+    let verb = Request::http_method();
+    for h in services::config(vm).select("system.webServer/handlers/add") {
+        let (Some(pattern), Some(ty)) = (h.attr("path"), h.attr("type")) else { continue };
+        let class = ty.split(',').next().unwrap_or("").trim().to_string();
+        if class.starts_with("System.") {
+            continue;
+        }
+        let verbs = h.attr("verb").unwrap_or("*");
+        if verbs != "*" && !verbs.split(',').any(|v| v.trim().eq_ignore_ascii_case(&verb)) {
+            continue;
+        }
+        let p = pattern.to_ascii_lowercase();
+        let hit = match p.split_once('*') {
+            Some((a, b)) => file.len() >= a.len() + b.len() && file.starts_with(a) && file.ends_with(b),
+            None => file == p.trim_start_matches('/'),
+        };
+        if hit && vm.ensure_type(ty) {
+            return Some(class);
+        }
+    }
+    None
+}
+
+/// In validation mode 2.0 a page, or web.config for all pages, can turn request validation off. Later modes ignore that.
+fn validates(vm: &mut Vm, path: &str) -> R<bool> {
+    let old = services::setting(vm, "system.web/httpRuntime", "requestValidationMode").and_then(|m| m.parse::<f32>().ok()).map(|m| m < 4.0).unwrap_or(false);
+    if !old { return Ok(true); }
+    let off = |v: &str| v.eq_ignore_ascii_case("false");
+    if let Some(v) = load_file(vm, path)?.directive.get("validaterequest") { return Ok(!off(v)); }
+    Ok(!services::setting(vm, "system.web/pages", "validateRequest").map(|v| off(&v)).unwrap_or(false))
 }
 
 /// Request validation: refuses values that look like markup, as ASP.NET does before a page runs.
@@ -253,7 +449,7 @@ fn begin_session(vm: &mut Vm) -> R<()> {
             }
             vm.web.sessions.insert(id.clone(), Value::new_map(true));
             vm.web.session_id = id.clone();
-            Response::set_cookie(HttpCookie::new("ASP.NET_SessionId", id).with_path("/").with_http_only(true).with_same_site(SameSite::Lax));
+            crate::netfx::set_cookie(vm, "ASP.NET_SessionId".into(), id, 1, None);
             application_event(vm, "Session_Start")?;
         }
     }
@@ -261,6 +457,21 @@ fn begin_session(vm: &mut Vm) -> R<()> {
 }
 
 // ---- Files ----
+
+/// The classes of the application, for the markup parser.
+struct Known<'a>(&'a mut Vm);
+
+impl parser::Classes for Known<'_> {
+    fn class(&mut self, n: &str, asm: &str) -> Option<(String, bool, String)> {
+        let vm = &mut *self.0;
+        if !asm.is_empty() { let _ = vm.ensure_assembly(asm); }
+        let n = &vm.declared_name(n)?;
+        vm.is_user_type(n).then(|| (vm.framework_base(n).to_string(), vm.parse_children(n).unwrap_or(false), n.clone()))
+    }
+    fn property(&mut self, class: &str, name: &str) -> Option<(String, String)> {
+        tree::user_property(self.0, class, name)
+    }
+}
 
 pub fn load_file(vm: &mut Vm, vpath: &str) -> R<Arc<parser::Page>> {
     let file = services::map(vm, vpath);
@@ -271,19 +482,41 @@ pub fn load_file(vm: &mut Vm, vpath: &str) -> R<Arc<parser::Page>> {
         }
     }
     let text = std::fs::read_to_string(&file).map_err(|e| format!("{}System.Web.HttpException|{}", EX, e))?;
+    let text = include_files(vm, vpath, text, 0)?;
     let tags = services::config_tags(vm);
     let page = {
-        let v: &Vm = vm;
-        let class = |n: &str| v.is_user_type(n).then(|| (v.framework_base(n), v.parse_children(n).unwrap_or(false)));
-        Arc::new(parser::parse(vpath, &text, &tags, &class)?)
+        Arc::new(parser::parse(vpath, &text, &tags, &mut Known(vm))?)
     };
     vm.web.files.insert(vpath.into(), (time, page.clone()));
     Ok(page)
 }
 
+/// Server-side includes: `<!--#include file="..." -->`. They are part of the markup, directives included.
+/// A change to an included file is noticed when the outer file changes or the server restarts.
+fn include_files(vm: &Vm, vpath: &str, text: String, depth: usize) -> R<String> {
+    if !text.contains("<!--#include") || depth > 10 {
+        return Ok(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.trim_start_matches('\u{feff}');
+    while let Some(i) = rest.find("<!--#include") {
+        out.push_str(&rest[..i]);
+        let Some(end) = rest[i..].find("-->") else { break };
+        let tag = &rest[i + 12..i + end];
+        let (kind, target) = tag.split_once('=').unwrap_or((tag, ""));
+        let target = target.trim().trim_matches(['"', '\'']).replace('\\', "/");
+        let path = if kind.trim().eq_ignore_ascii_case("virtual") { absolute(vm, vpath, &target) } else { format!("{}/{}", vpath.rsplit_once('/').map(|x| x.0).unwrap_or(""), target) };
+        let body = std::fs::read_to_string(services::map(vm, &path)).map_err(|_| format!("{}System.Web.HttpParseException|Could not find the include file '{}'.", EX, path))?;
+        out.push_str(&include_files(vm, &path, body.trim_start_matches('\u{feff}').to_string(), depth + 1)?);
+        rest = &rest[i + end + 3..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
 fn absolute(vm: &Vm, base: &str, url: &str) -> String {
     if let Some(r) = url.strip_prefix("~/") {
-        return format!("/{}", r);
+        return format!("/{}", r.trim_start_matches('/'));
     }
     if url.starts_with('/') {
         return url.into();
@@ -295,7 +528,14 @@ fn absolute(vm: &Vm, base: &str, url: &str) -> String {
 /// Page_Load and the other methods that AutoEventWireup connects by name.
 fn auto_events(vm: &mut Vm, c: &Value) {
     for e in ["PreInit", "Init", "InitComplete", "PreLoad", "Load", "LoadComplete", "DataBinding", "PreRender", "PreRenderComplete", "SaveStateComplete", "Unload", "Error"] {
-        if let Some(d) = tree::handler(vm, c, &format!("Page_{}", if e == "DataBinding" { "DataBind" } else { e })) {
+        let method = format!("Page_{}", if e == "DataBinding" { "DataBind" } else { e });
+        // The markup class derives from the code-behind class, so its own method hides one with the same name.
+        let own = c.f("$$script").as_native::<Vec<super::expr::Func>>().and_then(|l| l.iter().find(|f| f.name == method).cloned());
+        if let Some(f) = own {
+            // A closure that held the control itself would keep it alive forever.
+            let me = match c { Value::Obj(o) => ObjRef::downgrade(o), _ => continue };
+            tree::add_handler(c, e, crate::vm::host_delegate(2, move |vm, a| { let Some(me) = me.upgrade() else { return Ok(None) }; vm.call_func(&Value::Obj(me), &f, a).map(|_| None) }));
+        } else if let Some(d) = tree::handler(vm, c, &method) {
             tree::add_handler(c, e, d);
         }
     }
@@ -304,19 +544,27 @@ fn auto_events(vm: &mut Vm, c: &Value) {
 fn create(vm: &mut Vm, file: &Arc<parser::Page>, fallback: &str) -> R<Value> {
     let class = file.directive.get("inherits").cloned().unwrap_or_else(|| fallback.into());
     if !vm.is_user_type(&class) && super::types::get(&class).is_none() {
+        let _ = vm.ensure_type(&class);
+    }
+    if !vm.is_user_type(&class) && super::types::get(&class).is_none() {
         return crate::vm::throw("System.Web.HttpParseException", format!("Could not load type '{}'.", class));
     }
     let c = make(vm, &class)?;
     c.setf("$$tc", c.clone());
     c.setf("$$path", Value::str(file.path.as_str()));
+    if !file.script.is_empty() {
+        c.setf("$$script", Value::native(file.script.clone()));
+    }
     if file.directive.get("autoeventwireup").map(|v| !v.eq_ignore_ascii_case("false")).unwrap_or(true) {
         auto_events(vm, &c);
     }
     Ok(c)
 }
 
-pub fn load_control(vm: &mut Vm, url: &str) -> R<Value> {
-    let base = vm.web.exec_path.clone();
+/// TemplateControl.LoadControl: a relative address starts at the file of the control that asks.
+pub fn load_control(vm: &mut Vm, from: &Value, url: &str) -> R<Value> {
+    let own = from.f("$$path").to_display_string();
+    let base = if own.is_empty() { vm.web.exec_path.clone() } else { own };
     let path = absolute(vm, &base, url);
     let file = load_file(vm, &path)?;
     let c = create(vm, &file, "System.Web.UI.UserControl")?;
@@ -327,9 +575,7 @@ pub fn load_control(vm: &mut Vm, url: &str) -> R<Value> {
 pub fn parse_control(vm: &mut Vm, owner: &Value, markup: &str) -> R<Value> {
     let tags = services::config_tags(vm);
     let page = {
-        let v: &Vm = vm;
-        let class = |n: &str| v.is_user_type(n).then(|| (v.framework_base(n), v.parse_children(n).unwrap_or(false)));
-        Arc::new(parser::parse("ParseControl", markup, &tags, &class)?)
+        Arc::new(parser::parse("ParseControl", markup, &tags, &mut Known(vm))?)
     };
     let c = tree::new_control("System.Web.UI.Control");
     tree::build_nodes(vm, &c, &page.nodes, owner, &page, false)?;
@@ -579,10 +825,10 @@ fn render_phase(vm: &mut Vm, path: &str, postback: bool) -> R<String> {
     let cs = Value::new_map(false);
     for c in vm.web.control_state.items() {
         let v = hook(vm, &c, "SaveControlState", vec![])?;
-        cs.map(|m| m.set(Value::Str(unique_id(&c)), v));
+        cs.map(|m| m.set(Value::str(unique_id(&c)), v));
     }
     let st = tree::save_state(vm, &page)?;
-    page.setf("$$viewstate", Value::Str(state::seal(&Value::list(vec![st, cs]))));
+    page.setf("$$viewstate", Value::str(super::script::hide(vm, &Value::list(vec![st, cs]))?));
     page_event(vm, &page, "OnSaveStateComplete")?;
     let w = render::new_writer();
     hook(vm, &page, "RenderControl", vec![w.clone()])?;

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use super::props::{collection, item_text};
 use super::render::{add_style, attr, close, css, ea, eh, open, raw, sty};
 use super::script::{post_link, post_ref, resource};
-use super::services::{client_url, resolve_url};
+use super::services::{control_url, resolve_url};
 use super::sources::{self, Select};
 use super::tree::{self, add_child, args, client_id, event_args, instantiate, kids, new_control, raise, set_tracked, short, unique_id, wc, R};
 use crate::value::Value;
@@ -157,7 +157,7 @@ fn bound_item(vm: &mut Vm, c: &Value, n: &Value, menu: bool, level: i32, binding
         for p in ["Text", "Value", "NavigateUrl", "ToolTip", "ImageUrl"] {
             let f = b.gs(&format!("{}Field", p));
             let v = if f.is_empty() { b.gs(p) } else { let v = vm.data_eval(n, &f, None)?; vm.to_s(&v)? };
-            if !v.is_empty() { let fm = b.gs("FormatString"); let v = if p == "Text" && !fm.is_empty() { vm.string_format(&fm, &[Value::Str(v)])? } else { v }; i.set(p, Value::Str(v)); }
+            if !v.is_empty() { let fm = b.gs("FormatString"); let v = if p == "Text" && !fm.is_empty() { vm.string_format(&fm, &[Value::str(v)])? } else { v }; i.set(p, Value::str(v)); }
         }
         if b.has("SelectAction") { i.set("SelectAction", b.get("SelectAction")); }
         if !i.has("Text") && !i.has("Value") { i.set("Text", Value::str(name.as_str())); }
@@ -191,13 +191,13 @@ pub fn get(vm: &mut Vm, c: &Value, sh: &str, name: &str) -> Option<R<Value>> {
         ("SiteMapNode", "HasChildNodes") => ok(Value::Bool(!children_of(c).is_empty())),
         ("SiteMapNode", "RootNode") => Some(site_map(vm)),
         ("SiteMapNode", "NextSibling" | "PreviousSibling") => { let l = children_of(&c.f("$$parent")); let i = l.iter().position(|x| x.same(c))? as i32 + if name == "NextSibling" { 1 } else { -1 }; ok(l.get(i as usize).cloned().unwrap_or(Value::Null)) }
-        ("MenuItem" | "TreeNode", "Text" | "Value") => ok(Value::Str(item_text(c, name))),
+        ("MenuItem" | "TreeNode", "Text" | "Value") => ok(Value::str(item_text(c, name))),
         ("MenuItem" | "TreeNode", "Depth") => ok(Value::I4(depth(c))),
-        ("MenuItem" | "TreeNode", "ValuePath") => { let s = owner(c).gs("PathSeparator"); ok(Value::Str(path(c, if s.is_empty() { "/" } else { &s }))) }
+        ("MenuItem" | "TreeNode", "ValuePath") => { let s = owner(c).gs("PathSeparator"); ok(Value::str(path(c, if s.is_empty() { "/" } else { &s }))) }
         ("MenuItem" | "TreeNode", "Parent") => ok(parent_item(c)),
         ("TreeNode", "Expanded") => ok(c.get("Expanded")),
         ("Menu", "SelectedItem") | ("TreeView", "SelectedNode") => { let mut s = Value::Null; each(&roots(c), &mut |i| if i.gb("Selected") { s = i.clone() }); ok(s) }
-        ("Menu" | "TreeView", "SelectedValue") => { let mut s = Value::str(""); each(&roots(c), &mut |i| if i.gb("Selected") { s = Value::Str(item_text(i, "Value")) }); ok(s) }
+        ("Menu" | "TreeView", "SelectedValue") => { let mut s = Value::str(""); each(&roots(c), &mut |i| if i.gb("Selected") { s = Value::str(item_text(i, "Value")) }); ok(s) }
         ("TreeView", "CheckedNodes") => { let mut l = Vec::new(); each(&roots(c), &mut |i| if i.gb("Checked") { l.push(i.clone()) }); let v = Value::managed(&wc("TreeNodeCollection")); v.setf("$items", Value::list(l)); ok(v) }
         _ => None,
     }
@@ -294,7 +294,7 @@ fn crumbs(vm: &mut Vm, c: &Value) -> R<()> {
             let l = new_control(&wc("Literal")); l.set("Mode", Value::I4(2)); l.set("Text", n.get("Title")); add_child(vm, &s, &l, None)?;
         } else {
             let l = new_control(&wc("HyperLink"));
-            l.set("Text", Value::Str(eh(&n.gs("Title"))));
+            l.set("Text", Value::str(eh(&n.gs("Title"))));
             l.set("NavigateUrl", n.get("Url"));
             if c.gb("ShowToolTips") { l.set("ToolTip", n.get("Description")); }
             add_child(vm, &s, &l, None)?;
@@ -360,7 +360,7 @@ pub fn pre_render(vm: &mut Vm, c: &Value, sh: &str) -> R<()> {
         for p in ["NodeStyle", "RootNodeStyle", "ParentNodeStyle", "LeafNodeStyle", "SelectedNodeStyle", "HoverNodeStyle"] {
             let s = c.f(&format!("${}", p));
             if s.is_null() { continue; }
-            c.setf(&format!("$$css{}", p), Value::Str(format!("{0}_{2} {0}_{1}", id, n, n + 1)));
+            c.setf(&format!("$$css{}", p), Value::str(format!("{0}_{2} {0}_{1}", id, n, n + 1)));
             rules.push(format!(".{}_{} {{ {} }}", id, n, deco(&s)));
             rules.push(format!(".{}_{} {{ {} }}", id, n + 1, padding(&s)));
             n += 2;
@@ -451,7 +451,7 @@ fn item_href(vm: &mut Vm, c: &Value, i: &Value) -> (Option<String>, Option<Strin
     let on = i.gb("Enabled") && tree::enabled(c);
     let url = i.gs("NavigateUrl");
     if !on || !i.gb("Selectable") { return (None, None); }
-    if !url.is_empty() { return (Some(client_url(vm, &url)), None); }
+    if !url.is_empty() { return (Some(control_url(vm, c, &url)), None); }
     let r = post_ref(vm, &unique_id(c), &path(i, "\\"));
     (Some("#".into()), Some(r))
 }
@@ -478,7 +478,7 @@ fn menu_list(vm: &mut Vm, c: &Value, items: &[Value], level: i32, w: &Value) -> 
         let t = if i.gs("Target").is_empty() { c.gs("Target") } else { i.gs("Target") };
         if !t.is_empty() { attr(w, "target", t); }
         open(w, "a");
-        if !i.gs("ImageUrl").is_empty() { let u = client_url(vm, &i.gs("ImageUrl")); raw(w, &format!("<img class=\"icon\" alt=\"\" src=\"{}\" />", ea(&u))); }
+        if !i.gs("ImageUrl").is_empty() { let u = control_url(vm, c, &i.gs("ImageUrl")); raw(w, &format!("<img class=\"icon\" alt=\"\" src=\"{}\" />", ea(&u))); }
         raw(w, &item_text(i, "Text"));
         close(w);
         if more { menu_list(vm, c, &s, level + 1, w)?; }
@@ -501,7 +501,7 @@ fn menu_table(vm: &mut Vm, c: &Value, w: &Value) -> R<()> {
         raw(w, "<table cellpadding=\"0\" cellspacing=\"0\" border=\"0\" width=\"100%\"><tr><td style=\"white-space:nowrap;width:100%;\">");
         attr(w, "class", format!("{}_1", id));
         let url = i.gs("NavigateUrl");
-        if i.gb("Enabled") { let h = if url.is_empty() { post_link(vm, &uid, &path(i, "\\")) } else { client_url(vm, &url) }; attr(w, "href", h); }
+        if i.gb("Enabled") { let h = if url.is_empty() { post_link(vm, &uid, &path(i, "\\")) } else { control_url(vm, c, &url) }; attr(w, "href", h); }
         open(w, "a");
         raw(w, &item_text(i, "Text"));
         close(w);
@@ -573,6 +573,27 @@ fn tree_nodes(vm: &mut Vm, c: &Value, list: &[Value], level: i32, n: &mut i32, s
                 }
                 raw(w, "</td>");
             }
+            let node_id = format!("{}{}{}", id, if expand { 't' } else { 'n' }, k);
+            // What a click on the picture or the text of the node does.
+            let url = i.gs("NavigateUrl");
+            let action = i.gi("SelectAction");
+            let tag = if url.is_empty() && action == 3 { "span" } else { "a" };
+            let mut click: Vec<(&str, String)> = Vec::new();
+            if !url.is_empty() { click.push(("href", control_url(vm, c, &url))); let t = if i.gs("Target").is_empty() { c.gs("Target") } else { i.gs("Target") }; if !t.is_empty() { click.push(("target", t)); } }
+            else if action != 3 { let a = format!("{}{}", if action == 1 { 't' } else { 's' }, path(i, "\\")); click.push(("href", post_link(vm, &uid, &a))); if client && action != 1 { click.push(("onclick", format!("TreeView_SelectNode({}_Data, this,'{}');", id, node_id))); } }
+            if !i.gs("ToolTip").is_empty() { click.push(("title", i.gs("ToolTip"))); }
+            let picture = i.gs("ImageUrl");
+            if !picture.is_empty() {
+                raw(w, "<td>");
+                for (n, v) in &click { attr(w, n, v); }
+                attr(w, "id", format!("{}i", node_id));
+                attr(w, "tabindex", "-1");
+                open(w, tag);
+                let tip = ea(&i.gs("ImageToolTip"));
+                raw(w, &format!("<img src=\"{}\" alt=\"{}\" title=\"{1}\" style=\"border-width:0;\" />", ea(&control_url(vm, c, &picture)), tip));
+                close(w);
+                raw(w, "</td>");
+            }
             let mut class = format!("{}_0", id);
             let mut cell = String::new();
             let kind = if parent_item(i).is_null() { "RootNodeStyle" } else if s.is_empty() { "LeafNodeStyle" } else { "ParentNodeStyle" };
@@ -593,15 +614,8 @@ fn tree_nodes(vm: &mut Vm, c: &Value, list: &[Value], level: i32, n: &mut i32, s
                 open(w, "input");
                 close(w);
             }
-            let node_id = format!("{}{}{}", id, if expand { 't' } else { 'n' }, k);
             attr(w, "class", class);
-            let url = i.gs("NavigateUrl");
-            let action = i.gi("SelectAction");
-            let mut tag = "a";
-            if !url.is_empty() { attr(w, "href", client_url(vm, &url)); let t = if i.gs("Target").is_empty() { c.gs("Target") } else { i.gs("Target") }; if !t.is_empty() { attr(w, "target", t); } }
-            else if action == 3 { tag = "span"; }
-            else { let a = format!("{}{}", if action == 1 { 't' } else { 's' }, path(i, "\\")); let h = post_link(vm, &uid, &a); attr(w, "href", h); if client && action != 1 { attr(w, "onclick", format!("TreeView_SelectNode({}_Data, this,'{}');", id, node_id)); } }
-            if !i.gs("ToolTip").is_empty() { attr(w, "title", i.gs("ToolTip")); }
+            for (n, v) in &click { attr(w, n, v); }
             attr(w, "id", node_id);
             open(w, tag);
             raw(w, &text);

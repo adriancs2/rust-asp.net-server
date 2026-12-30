@@ -91,7 +91,7 @@ fn bind_list(vm: &mut Vm, c: &Value) -> R<()> {
             let tv = if tf.is_empty() { vv.clone() } else { tv };
             (if fmt.is_empty() { vm.to_s(&tv)? } else { vm.string_format(&fmt, &[tv])? }, vm.to_s(&vv)?)
         };
-        let it = args(&wc("ListItem"), &[("Text", Value::Str(t)), ("Value", Value::Str(v))]);
+        let it = args(&wc("ListItem"), &[("Text", Value::str(t)), ("Value", Value::str(v))]);
         items.edit_items(|i| i.push(it));
     }
     let pending = c.f("$$pendingValue");
@@ -178,7 +178,7 @@ const FOOTER: i32 = 11;
 fn command_button(c: &Value, kind: i32, text: &str, cmd: &str, arg: String, posts_itself: bool, image: String) -> Value {
     let b = new_control(&wc(["Button", "ImageButton", "LinkButton"][kind.clamp(0, 2) as usize]));
     b.set(if kind == 1 { "AlternateText" } else { "Text" }, Value::str(text));
-    if kind == 1 { b.set("ImageUrl", Value::Str(image)); }
+    if kind == 1 { b.set("ImageUrl", Value::str(image)); }
     b.set("CommandName", Value::str(cmd));
     b.set("CommandArgument", Value::str(arg.as_str()));
     b.set("CausesValidation", Value::Bool(posts_itself));
@@ -196,7 +196,7 @@ fn init_cell(vm: &mut Vm, c: &Value, field: &Value, cell: &Value, mode: i32, row
         let text = field.gs("HeaderText");
         let sort = field.gs("SortExpression");
         if c.gb("AllowSorting") && !sort.is_empty() && !text.is_empty() {
-            let l = if grid1 { let l = new_control(&wc("LinkButton")); l.set("Text", Value::Str(text)); l.set("CommandName", Value::str("Sort")); l.set("CommandArgument", Value::Str(sort)); l.set("CausesValidation", Value::Bool(false)); l } else { command_button(c, 2, &text, "Sort", sort, false, String::new()) };
+            let l = if grid1 { let l = new_control(&wc("LinkButton")); l.set("Text", Value::str(text)); l.set("CommandName", Value::str("Sort")); l.set("CommandArgument", Value::str(sort)); l.set("CausesValidation", Value::Bool(false)); l } else { command_button(c, 2, &text, "Sort", sort, false, String::new()) };
             return add_child(vm, cell, &l, None);
         }
         set_text(if text.is_empty() { "&nbsp;" } else { &text });
@@ -274,17 +274,17 @@ fn bind_cell(vm: &mut Vm, field: &Value, cell: &Value, mode: i32, data: &Value) 
         "BoundField" | "BoundColumn" => {
             let name = field.gs("DataField");
             let v = if data.is_null() || name.is_empty() { Value::Null } else { vm.data_eval(data, &name, None)? };
-            if first.is_null() { let t = bound_text(vm, field, &v, f == "BoundColumn")?; set_tracked(cell, "Text", Value::Str(t)); }
-            else if mode != INSERT { let t = if field.gb("ApplyFormatInEditMode") && !field.gs("DataFormatString").is_empty() { vm.string_format(&field.gs("DataFormatString"), &[v])? } else if v.is_null() { String::new() } else { if f == "BoundField" && matches!(v, Value::I4(_) | Value::I8(_) | Value::R8(_) | Value::Char(_)) { set_tracked(&first, "Columns", Value::I4(5)); } vm.to_s(&v)? }; set_tracked(&first, "Text", Value::Str(t)); }
+            if first.is_null() { let t = bound_text(vm, field, &v, f == "BoundColumn")?; set_tracked(cell, "Text", Value::str(t)); }
+            else if mode != INSERT { let t = if field.gb("ApplyFormatInEditMode") && !field.gs("DataFormatString").is_empty() { vm.string_format(&field.gs("DataFormatString"), &[v])? } else if v.is_null() { String::new() } else { if f == "BoundField" && matches!(v, Value::I4(_) | Value::I8(_) | Value::R8(_) | Value::Char(_)) { set_tracked(&first, "Columns", Value::I4(5)); } vm.to_s(&v)? }; set_tracked(&first, "Text", Value::str(t)); }
         }
         "CheckBoxField" => if mode != INSERT && !data.is_null() { let v = vm.data_eval(data, &field.gs("DataField"), None)?; set_tracked(&first, "Checked", Value::Bool(v.as_bool())); },
         "HyperLinkField" | "HyperLinkColumn" => {
             let (nf, tf) = if f == "HyperLinkField" { (field.get("DataNavigateUrlFields").items().iter().map(|v| v.to_display_string()).collect::<Vec<_>>(), "DataTextFormatString") } else { (Some(field.gs("DataNavigateUrlField")).filter(|s| !s.is_empty()).into_iter().collect(), "DataTextFormatString") };
-            if !nf.is_empty() { let mut vals = Vec::new(); for n in &nf { vals.push(vm.data_eval(data, n, None)?); } let fm = field.gs("DataNavigateUrlFormatString"); let u = if fm.is_empty() { vm.to_s(&vals[0])? } else { vm.string_format(&fm, &vals)? }; set_tracked(&first, "NavigateUrl", Value::Str(u)); }
-            if !field.gs("DataTextField").is_empty() { let v = vm.data_eval(data, &field.gs("DataTextField"), None)?; let fm = field.gs(tf); let t = if fm.is_empty() { vm.to_s(&v)? } else { vm.string_format(&fm, &[v])? }; set_tracked(&first, "Text", Value::Str(t)); }
+            if !nf.is_empty() { let mut vals = Vec::new(); for n in &nf { vals.push(vm.data_eval(data, n, None)?); } let fm = field.gs("DataNavigateUrlFormatString"); let u = if fm.is_empty() { vm.to_s(&vals[0])? } else { vm.string_format(&fm, &vals)? }; set_tracked(&first, "NavigateUrl", Value::str(u)); }
+            if !field.gs("DataTextField").is_empty() { let v = vm.data_eval(data, &field.gs("DataTextField"), None)?; let fm = field.gs(tf); let t = if fm.is_empty() { vm.to_s(&v)? } else { vm.string_format(&fm, &[v])? }; set_tracked(&first, "Text", Value::str(t)); }
         }
-        "ImageField" => { let af = field.gs("DataAlternateTextField"); if !af.is_empty() { let v = vm.data_eval(data, &af, None)?; let t = vm.to_s(&v)?; set_tracked(&first, "AlternateText", Value::Str(t)); } let v = vm.data_eval(data, &field.gs("DataImageUrlField"), None)?; let fm = field.gs("DataImageUrlFormatString"); let u = if fm.is_empty() { vm.to_s(&v)? } else { vm.string_format(&fm, &[v])? }; set_tracked(&first, "ImageUrl", Value::Str(u)); }
-        "ButtonField" | "ButtonColumn" if !field.gs("DataTextField").is_empty() => { let v = vm.data_eval(data, &field.gs("DataTextField"), None)?; let fm = field.gs("DataTextFormatString"); let t = if fm.is_empty() { vm.to_s(&v)? } else { vm.string_format(&fm, &[v])? }; set_tracked(&first, "Text", Value::Str(t)); }
+        "ImageField" => { let af = field.gs("DataAlternateTextField"); if !af.is_empty() { let v = vm.data_eval(data, &af, None)?; let t = vm.to_s(&v)?; set_tracked(&first, "AlternateText", Value::str(t)); } let v = vm.data_eval(data, &field.gs("DataImageUrlField"), None)?; let fm = field.gs("DataImageUrlFormatString"); let u = if fm.is_empty() { vm.to_s(&v)? } else { vm.string_format(&fm, &[v])? }; set_tracked(&first, "ImageUrl", Value::str(u)); }
+        "ButtonField" | "ButtonColumn" if !field.gs("DataTextField").is_empty() => { let v = vm.data_eval(data, &field.gs("DataTextField"), None)?; let fm = field.gs("DataTextFormatString"); let t = if fm.is_empty() { vm.to_s(&v)? } else { vm.string_format(&fm, &[v])? }; set_tracked(&first, "Text", Value::str(t)); }
         _ => {}
     }
     Ok(())
@@ -308,7 +308,7 @@ fn generated(vm: &mut Vm, r: &Rows) -> R<Vec<(String, String)>> {
     let mut p = vm.property_names(&ty);
     if p.is_empty() {
         if ty.ends_with("KeyValuePair`2") { p = vec![("Key".into(), "System.String".into()), ("Value".into(), "System.String".into())]; }
-        else if bindable(&ty) { return Ok(vec![("Item".into(), ty)]); }
+        else if bindable(&ty) { return Ok(vec![("Item".into(), ty.to_string())]); }
     }
     Ok(p.into_iter().filter(|x| bindable(&x.1)).collect())
 }
@@ -414,7 +414,7 @@ fn build_grid(vm: &mut Vm, c: &Value, rows: Option<Vec<Value>>, count: usize) ->
         if !t.is_null() || !text.is_empty() {
             let row = new_row(ty, &[("RowType", Value::I4(5)), ("RowIndex", Value::I4(-1))]);
             let cell = new_cell(vm, &row, false, span)?;
-            if t.is_null() { cell.set("Text", Value::Str(text)); } else { instantiate(vm, &t, &cell)?; }
+            if t.is_null() { cell.set("Text", Value::str(text)); } else { instantiate(vm, &t, &cell)?; }
             finish(vm, &row, None, &mut |_| Ok(()))?;
             row.setf("$$empty", Value::Bool(true));
         }
@@ -440,7 +440,7 @@ fn collect_field(vm: &mut Vm, f: &Value, data: &Value, out: &Value) -> R<()> {
 fn collect_bound(vm: &mut Vm, c: &Value, data: &Value, out: &Value) -> R<()> {
     let mut names = Vec::new();
     tree::walk(c, &mut |k| if let Some(b) = k.f("$$bind").as_native::<tree::Bindings>() { for x in b.iter() { if let Some(f) = &x.2 { names.push(f.clone()); } } });
-    for n in names { let v = vm.data_eval(data, &n, None)?; out.map(|m| m.set(Value::Str(n), v)); }
+    for n in names { let v = vm.data_eval(data, &n, None)?; out.map(|m| m.set(Value::str(n), v)); }
     Ok(())
 }
 
@@ -480,9 +480,9 @@ fn pager_row(vm: &mut Vm, c: &Value, table: &Value, p: &Page, span: i32, old: bo
     }
     let make = |t: String, target: Option<String>| -> Value {
         match target {
-            Some(a) if old => { let l = new_control(&wc("LinkButton")); l.set("Text", Value::Str(t)); l.set("CommandName", Value::str("Page")); l.set("CommandArgument", Value::Str(a)); l.set("CausesValidation", Value::Bool(false)); l }
+            Some(a) if old => { let l = new_control(&wc("LinkButton")); l.set("Text", Value::str(t)); l.set("CommandName", Value::str("Page")); l.set("CommandArgument", Value::str(a)); l.set("CausesValidation", Value::Bool(false)); l }
             Some(a) => command_button(c, 2, &t, "Page", a, false, String::new()),
-            None => { let l = new_control(&wc("Label")); l.set("Text", Value::Str(t)); l }
+            None => { let l = new_control(&wc("Label")); l.set("Text", Value::str(t)); l }
         }
     };
     let e_args = |row: &Value| args(&wc(if old { "DataGridItemEventArgs" } else { "GridViewRowEventArgs" }), &[(if old { "Item" } else { "Row" }, row.clone())]);
@@ -524,7 +524,7 @@ fn bind_grid(vm: &mut Vm, c: &Value) -> R<()> {
         if r.total.is_some() { r = fetch(vm, c, Select { sort, start: page * size, max: size })?; total = r.total.unwrap_or(total); }
     }
     let auto = generated(vm, &r)?;
-    set_tracked(c, "AutoCols", Value::list(auto.into_iter().map(|(n, t)| Value::list(vec![Value::Str(n), Value::Str(t)])).collect()));
+    set_tracked(c, "AutoCols", Value::list(auto.into_iter().map(|(n, t)| Value::list(vec![Value::str(n), Value::str(t)])).collect()));
     let paged = r.total.is_some();
     let mut rows = r.items;
     if paging && !paged { rows = rows.into_iter().skip((page * size) as usize).take(size as usize).collect(); }
@@ -564,7 +564,7 @@ fn build_record(vm: &mut Vm, c: &Value, data: Option<Value>, has: bool) -> R<()>
         if t.is_null() && text.is_empty() { return Ok(None); }
         let row = new_row(ty, &[("RowType", Value::I4(kind))]);
         let cell = new_cell(vm, &row, false, 2)?;
-        if t.is_null() { cell.set("Text", Value::Str(text)); } else { instantiate(vm, &t, &cell)?; }
+        if t.is_null() { cell.set("Text", Value::str(text)); } else { instantiate(vm, &t, &cell)?; }
         Ok(Some(row))
     };
     if has || mode == INSERT {
@@ -618,7 +618,7 @@ fn bind_record(vm: &mut Vm, c: &Value) -> R<()> {
         if page >= total && total > 0 { page = total - 1; set_tracked(c, "PageIndex", Value::I4(page)); }
         set_tracked(c, "DataItemCountValue", Value::I4(total));
         let auto = generated(vm, &r)?;
-        set_tracked(c, "AutoCols", Value::list(auto.into_iter().map(|(n, t)| Value::list(vec![Value::Str(n), Value::Str(t)])).collect()));
+        set_tracked(c, "AutoCols", Value::list(auto.into_iter().map(|(n, t)| Value::list(vec![Value::str(n), Value::str(t)])).collect()));
     }
     let item = r.items.get(if r.total.is_some() { 0 } else { page as usize }).cloned();
     let names = key_names(c);
@@ -662,7 +662,7 @@ fn build_list(vm: &mut Vm, c: &Value, rows: Option<Vec<Value>>, count: usize) ->
     let (mut parent, mut at) = place(&shell, if groups { &group_ph } else { &item_ph })?;
     add_child(vm, c, &shell, None)?;
     raise(vm, c, "LayoutCreated", event_args())?;
-    let next_id = |x: &Value| { let n = c.f("$$autoItem").as_i32(); c.setf("$$autoItem", Value::I4(n + 1)); x.set("ID", Value::Str(format!("ctrl{}", n))); };
+    let next_id = |x: &Value| { let n = c.f("$$autoItem").as_i32(); c.setf("$$autoItem", Value::I4(n + 1)); x.set("ID", Value::str(format!("ctrl{}", n))); };
     let extra = |vm: &mut Vm, tpl: &str, parent: &Value, at: &mut usize| -> R<()> {
         let t = c.get(tpl);
         if t.is_null() { return Ok(()); }
@@ -786,11 +786,11 @@ fn build_pager(vm: &mut Vm, c: &Value) -> R<()> {
         let nb = |vm: &mut Vm| if f.gb("RenderNonBreakingSpacesBetweenControls") { add_child(vm, &holder, &literal("&nbsp;"), None) } else { Ok(()) };
         let button = |vm: &mut Vm, text: String, cmd: String, on: bool, css: String| -> R<()> {
             let b = new_control(&wc(["Button", "ImageButton", "LinkButton"][f.gi("ButtonType").clamp(0, 2) as usize]));
-            b.set("Text", Value::Str(text));
-            b.set("CommandName", Value::Str(cmd));
+            b.set("Text", Value::str(text));
+            b.set("CommandName", Value::str(cmd));
             b.set("CausesValidation", Value::Bool(false));
             if !on { b.set("Enabled", Value::Bool(false)); }
-            if !css.is_empty() { b.set("CssClass", Value::Str(css)); }
+            if !css.is_empty() { b.set("CssClass", Value::str(css)); }
             add_child(vm, &holder, &b, None)
         };
         match short(f).as_str() {
@@ -808,7 +808,7 @@ fn build_pager(vm: &mut Vm, c: &Value) -> R<()> {
                 if first > 0 { button(vm, f.gs("PreviousPageText"), "PreviousGroup".into(), true, f.gs("NextPreviousButtonCssClass"))?; nb(vm)?; nb(vm)?; }
                 let mut p = first;
                 while p < first + n && p * size < total {
-                    if p == cur { let l = new_control(&wc("Label")); l.set("Text", Value::Str((p + 1).to_string())); if !f.gs("CurrentPageLabelCssClass").is_empty() { l.set("CssClass", f.get("CurrentPageLabelCssClass")); } add_child(vm, &holder, &l, None)?; }
+                    if p == cur { let l = new_control(&wc("Label")); l.set("Text", Value::str((p + 1).to_string())); if !f.gs("CurrentPageLabelCssClass").is_empty() { l.set("CssClass", f.get("CurrentPageLabelCssClass")); } add_child(vm, &holder, &l, None)?; }
                     else { button(vm, (p + 1).to_string(), p.to_string(), true, f.gs("NumericButtonCssClass"))?; }
                     nb(vm)?;
                     p += 1;
@@ -1054,7 +1054,7 @@ fn values_of_row(vm: &mut Vm, c: &Value, row: &Value) -> R<Value> {
         let f = cell.f("$$field");
         let k = kids(&cell).into_iter().next().unwrap_or(Value::Null);
         match (short(&f).as_str(), short(&k).as_str()) {
-            ("BoundField", "TextBox") => { let t = k.gs("Text"); let v = if t.is_empty() && f.gb("ConvertEmptyStringToNull") { Value::Null } else { Value::Str(t) }; out.map(|m| m.set(f.get("DataField"), v)); }
+            ("BoundField", "TextBox") => { let t = k.gs("Text"); let v = if t.is_empty() && f.gb("ConvertEmptyStringToNull") { Value::Null } else { Value::str(t) }; out.map(|m| m.set(f.get("DataField"), v)); }
             ("CheckBoxField", "CheckBox") if k.gb("Enabled") => { out.map(|m| m.set(f.get("DataField"), k.get("Checked"))); }
             ("TemplateField", _) => extract_values(vm, &cell, &out)?,
             _ => {}
@@ -1169,7 +1169,7 @@ fn command(vm: &mut Vm, c: &Value, sh: &str, src: &Value, cmd: &str, arg: Value,
         "sort" if !record => {
             let same = c.gs("SortExpression") == text;
             let dir = if same && c.gi("SortDirection") == 0 { 1 } else { 0 };
-            let e = args(&kind("Sort"), &[("SortExpression", Value::Str(text)), ("SortDirection", Value::I4(dir))]);
+            let e = args(&kind("Sort"), &[("SortExpression", Value::str(text)), ("SortDirection", Value::I4(dir))]);
             if !ask(vm, c, "Sorting", &e)? { return Ok(true); }
             if bound_by_id(c) {
                 set_tracked(c, "SortExpression", e.get("SortExpression"));
@@ -1266,7 +1266,7 @@ pub fn render(vm: &mut Vm, c: &Value, sh: &str, w: &Value) -> R<bool> {
             }
             if sh == "LinkButton" { attr(w, "href", format!("javascript:{}", r)); open(w, "a"); raw(w, &c.gs("Text")); close(w); }
             else if sh == "Button" { attr(w, "type", "button"); attr(w, "value", c.gs("Text")); attr(w, "onclick", format!("javascript:{}", r)); open(w, "input"); close(w); }
-            else { attr(w, "type", "image"); let u = super::services::client_url(vm, &c.gs("ImageUrl")); attr(w, "src", u); attr(w, "alt", c.gs("AlternateText")); attr(w, "onclick", format!("javascript:{};return false;", r)); open(w, "input"); close(w); }
+            else { attr(w, "type", "image"); let u = super::services::control_url(vm, c, &c.gs("ImageUrl")); attr(w, "src", u); attr(w, "alt", c.gs("AlternateText")); attr(w, "onclick", format!("javascript:{};return false;", r)); open(w, "input"); close(w); }
         }
         _ => return Ok(false),
     }

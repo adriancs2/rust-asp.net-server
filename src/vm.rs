@@ -1,12 +1,14 @@
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::jit::{try_compile_method, CompiledMethod};
-use crate::metadata::{strip_args, Assembly, EhClause, MethodDef, MethodSig};
+use crate::metadata::{strip_args, Assembly, MethodDef, MethodSig};
 use crate::shims::dispatch_external;
-use crate::value::{ObjData, RefTarget, Value};
+use crate::name;
+use crate::text::{subst, subst_all, Name, NameMap, Statics, Targs, Text, STRUCT};
+use crate::value::{ObjData, RefTarget, Value, ObjRef};
 use crate::webforms::types;
 
 /// Prefix of an error that represents a managed exception: `__MANAGED_EX__:Type|message`.
@@ -14,15 +16,68 @@ pub const EX: &str = "__MANAGED_EX__:";
 /// Raised by Response.End and Response.Redirect. Managed code cannot catch it.
 pub const ABORT: &str = "__ABORT__";
 
+/// The application is a classic Web Forms site. Set before the first assembly loads.
+pub static CLASSIC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub fn throw<T>(type_name: &str, msg: impl AsRef<str>) -> Result<T, String> {
     Err(format!("{}{}|{}", EX, type_name, msg.as_ref()))
 }
 
+/// Remembers the latest framework calls. A watcher prints them once when no new call has come for five seconds.
+fn recent_call(line: String) {
+    use std::collections::VecDeque;
+    use std::sync::{atomic::AtomicU64, atomic::Ordering::Relaxed, Mutex, Once};
+    static RECENT: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    static WATCH: Once = Once::new();
+    COUNT.fetch_add(1, Relaxed);
+    {
+        let mut r = RECENT.lock().unwrap();
+        if r.len() == 25 { r.pop_front(); }
+        r.push_back(line);
+    }
+    WATCH.call_once(|| {
+        std::thread::spawn(|| {
+            let mut seen = 0;
+            let mut told = 0;
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(5));
+                let now = COUNT.load(Relaxed);
+                if now == seen && told != now {
+                    told = now;
+                    eprintln!("NO NEW CALL for 5 s after {} calls:", now);
+                    for l in RECENT.lock().unwrap().iter() { eprintln!("  CALL {}", l); }
+                }
+                seen = now;
+            }
+        });
+    });
+}
+
+type HostFn = dyn Fn(&mut Vm, Vec<Value>) -> Result<Option<Value>, String> + Send + Sync;
+/// A delegate whose body is Rust code: lambdas of interpreted markup and `dynamic` call sites.
+pub struct Closure(Box<HostFn>);
+/// The assembly number of such a delegate. Its method token holds the parameter count.
+pub const HOST: usize = u32::MAX as usize;
+
+pub fn host_delegate(params: usize, f: impl Fn(&mut Vm, Vec<Value>) -> Result<Option<Value>, String> + Send + Sync + 'static) -> Value {
+    Value::obj(ObjData::Delegate { asm_id: HOST as u32, method_token: params as u32, target: Box::new(Value::native(Arc::new(Closure(Box::new(f))))), type_args: Targs::default(), method_args: Targs::default(), declared: Name::default() })
+}
+
 pub struct Frame {
-    pub asm_id: usize,
-    pub has_this: bool,
-    pub args: Vec<Value>,
-    pub locals: Vec<Value>,
+    pub method: &'static crate::sites::Method,
+    pub code: &'static crate::exec::Code,
+    /// The next instruction, while another frame runs
+    pub pc: usize,
+    /// Where the arguments start on the stack of values. The local variables follow them.
+    pub base: usize,
+    /// The end of the evaluation stack, while another frame runs
+    pub sp: usize,
+    /// No value of this frame is ever at or above this place.
+    pub limit: usize,
+    pub type_args: Targs,
+    pub method_type_args: Targs,
+    pub trying: Option<Box<crate::exec::Trying>>,
 }
 
 pub struct Vm {
@@ -30,11 +85,11 @@ pub struct Vm {
     pub assemblies: Vec<Arc<Assembly>>,
     pub asm_by_name: HashMap<String, usize>,
     pub failed_assemblies: HashSet<String>,
-    pub type_to_asm: HashMap<String, usize>,
+    pub type_to_asm: NameMap<usize>,
     pub bin_dirs: Vec<PathBuf>,
     pub app_root: PathBuf,
-    pub statics: HashMap<(String, String), Value>,
-    pub initialized_types: HashSet<String>,
+    pub statics: Statics,
+    pub initialized_types: HashSet<(Name, Targs)>,
     pub http_items: HashMap<String, Value>,
     pub request_completed: bool,
     pub last_exception: Option<(String, Value)>,
@@ -43,6 +98,15 @@ pub struct Vm {
     pub jit_cache: HashMap<(usize, usize), Option<Arc<CompiledMethod>>>,
     pub jit_handles: Vec<Value>,
     pub jit_hits: u64,
+    pub steps: u64,
+    /// The values of all frames: arguments, local variables and evaluation stacks
+    pub vals: Vec<Value>,
+    /// Empty argument lists that wait for the next call into the framework
+    pub spare: Vec<Vec<Value>>,
+    /// The managed thread that has the turn, and the locks that threads hold: owner and depth by object.
+    pub thread: crate::threads::Current,
+    pub locks: HashMap<usize, (u64, u32)>,
+    pub pulses: HashMap<usize, u64>,
     /// Classic Web Forms mode: null references, bad casts and bad indexes raise the .NET exceptions.
     pub strict: bool,
     /// Coverage mode: a missing shim is recorded and returns null instead of failing the request.
@@ -50,68 +114,127 @@ pub struct Vm {
     pub missing: HashMap<String, u32>,
     /// Prints the managed call chain of every error (RUST_ASPNET_TRACE=1).
     pub trace_errors: bool,
+    /// Prints the last calls into the framework when one of them does not return (RUST_ASPNET_TRACE=2).
+    pub trace_calls: bool,
     /// External members that ran, with call and failure counts (filled in coverage mode).
     pub trace: Option<HashMap<(String, String), (u32, u32)>>,
     /// Rows of the MemberRef table that executed (filled in coverage mode).
     pub ran_refs: HashSet<usize>,
     pub web: crate::webforms::WebState,
-    bases: HashMap<String, String>,
-    structs: HashSet<String>,
-    interfaces: HashMap<String, Vec<String>>,
-    virtual_cache: HashMap<String, Option<(usize, usize)>>,
-}
-
-enum Then {
-    Goto(usize),
-    Catch(usize, Value),
-    Raise(String),
-}
-
-struct Pending {
-    finals: Vec<usize>,
-    then: Then,
+    pub method_infos: HashMap<(usize, u32), Value>,
+    /// Other reflection objects by a key that names them
+    pub infos: HashMap<String, Value>,
+    pub bin_preloaded: bool,
+    pub bases: NameMap<Name>,
+    /// Generic arguments that a type passes to its base class: `class A<T> : B<T, int>` -> ["!0", "System.Int32"].
+    base_args: NameMap<Vec<Name>>,
+    /// Classes made from script files (Razor views): class name -> virtual path. They have no metadata of their own.
+    script_types: HashMap<String, String>,
+    interfaces: NameMap<Vec<Name>>,
+    generic_interfaces: NameMap<Vec<Name>>,
+    /// (class, method, parameters, generic parameters, explicit implementations count, parameter types) -> method
+    virtual_cache: HashMap<(Name, Name, u16, i16, bool, Option<Targs>), Option<(usize, usize)>>,
+    /// What `quick` remembers: answers about types, types by handle, and type names as strings
+    pub type_answers: HashMap<(Name, Name, Name), Value>,
+    /// The names of texts that are types, by address. The table keeps the texts, so an address stays theirs.
+    pub text_names: HashMap<usize, (Text, Name)>,
+    /// Properties, methods and fields of types that reflection has listed
+    pub members: HashMap<(u8, String, i32), Vec<Value>>,
+    pub type_handles: HashMap<i64, Value>,
+    /// The same for types with open parameters, by the arguments of the running frame
+    pub open_handles: HashMap<(i64, Targs, Targs), Value>,
+    pub type_texts: HashMap<Name, Value>,
+    /// Answers of `find_type`
+    pub markup_types: std::cell::RefCell<HashMap<Name, Option<String>>>,
+    /// HttpContext.Current
+    pub context: Value,
+    /// Answers of `targs_up`
+    targs_cache: HashMap<(Name, Targs, Name), Targs>,
+    /// Answers of `is_named`
+    is_types: std::sync::Mutex<HashMap<(Name, Name), bool>>,
+    pub sites: crate::sites::Sites,
+    /// Names that no assembly defines, so that nobody searches the folders for them again.
+    no_such_type: HashSet<String>,
+    /// Calls, own time and total time by method (RUST_ASPNET_PROFILE=1). Reported after each request.
+    pub profile: Option<HashMap<String, (u32, f64, f64)>>,
+    pub profile_child: f64,
 }
 
 impl Vm {
     pub fn new(asm: Arc<Assembly>, app_root: PathBuf) -> Self {
-        let mut asm_by_name = HashMap::new();
+        let mut asm_by_name = HashMap::default();
         if !asm.name.is_empty() {
             asm_by_name.insert(asm.name.to_ascii_lowercase(), 0);
         }
         let mut bin_dirs = Vec::new();
         let bin = app_root.join("bin");
         if bin.is_dir() {
-            bin_dirs.push(bin);
+            bin_dirs.push(bin.clone());
+            if let Ok(rd) = std::fs::read_dir(&bin) {
+                for e in rd.flatten() {
+                    // The compiler is a program of its own: ASP.NET never looks for assemblies there.
+                    if e.path().is_dir() && !e.file_name().eq_ignore_ascii_case("roslyn") {
+                        bin_dirs.push(e.path());
+                    }
+                }
+            }
         }
         let mut vm = Vm {
             asm: Arc::clone(&asm),
             assemblies: vec![asm],
             asm_by_name,
-            failed_assemblies: HashSet::new(),
-            type_to_asm: HashMap::new(),
+            failed_assemblies: HashSet::default(),
+            type_to_asm: Default::default(),
             bin_dirs,
             app_root,
-            statics: HashMap::new(),
-            initialized_types: HashSet::new(),
-            http_items: HashMap::new(),
+            statics: Default::default(),
+            initialized_types: HashSet::default(),
+            thread: Default::default(),
+            locks: HashMap::default(),
+            pulses: HashMap::default(),
+            http_items: HashMap::default(),
             request_completed: false,
             last_exception: None,
             call_stack: Vec::new(),
             jit_enabled: false,
-            jit_cache: HashMap::new(),
+            jit_cache: HashMap::default(),
             jit_handles: Vec::new(),
             jit_hits: 0,
+            steps: 0,
+            vals: Vec::new(),
+            spare: Vec::new(),
             strict: false,
-            soft: false,
-            missing: HashMap::new(),
+            // RUST_ASPNET_SOFT=1 lists many missing members in one run. Results are then unreliable.
+            soft: std::env::var_os("RUST_ASPNET_SOFT").is_some(),
+            missing: HashMap::default(),
             trace_errors: std::env::var_os("RUST_ASPNET_TRACE").is_some(),
+            trace_calls: std::env::var("RUST_ASPNET_TRACE").map(|v| v == "2").unwrap_or(false),
             trace: None,
-            ran_refs: HashSet::new(),
+            ran_refs: HashSet::default(),
             web: Default::default(),
-            bases: HashMap::new(),
-            structs: HashSet::new(),
-            interfaces: HashMap::new(),
-            virtual_cache: HashMap::new(),
+            method_infos: HashMap::default(),
+            infos: HashMap::default(),
+            bin_preloaded: false,
+            bases: Default::default(),
+            base_args: Default::default(),
+            script_types: HashMap::default(),
+            interfaces: Default::default(),
+            generic_interfaces: Default::default(),
+            virtual_cache: HashMap::default(),
+            is_types: Default::default(),
+            targs_cache: HashMap::default(),
+            type_answers: HashMap::default(),
+            text_names: HashMap::default(),
+            members: HashMap::default(),
+            type_handles: HashMap::default(),
+            open_handles: HashMap::default(),
+            type_texts: HashMap::default(),
+            markup_types: Default::default(),
+            context: Value::obj(ObjData::HttpContextMarker),
+            sites: Default::default(),
+            no_such_type: HashSet::default(),
+            profile: std::env::var_os("RUST_ASPNET_PROFILE").map(|_| Default::default()),
+            profile_child: 0.0,
         };
         vm.register_assembly_types(0);
         vm
@@ -123,8 +246,26 @@ impl Vm {
         }
     }
 
+    pub fn method_info(&mut self, asm_id: usize, tok: u32, is_ctor: bool, owner: &str, name: &str) -> Value {
+        self.method_infos
+            .entry((asm_id, tok))
+            .or_insert_with(|| {
+                let ty = if is_ctor { "System.Reflection.ConstructorInfo" } else { "System.Reflection.MethodInfo" };
+                Value::managed(ty)
+                    .with("$asmId", Value::I4(asm_id as i32))
+                    .with("$tok", Value::I4(tok as i32))
+                    .with("$owner", Value::str(owner))
+                    .with("$name", Value::str(name))
+            })
+            .clone()
+    }
+
+    /// Nothing counts or reports the calls.
+    #[inline]
+    pub fn unobserved(&self) -> bool { self.trace.is_none() && self.profile.is_none() && !self.trace_calls }
+
     pub fn cur_asm_id(&self) -> usize {
-        self.call_stack.last().map(|f| f.asm_id).unwrap_or(0)
+        self.call_stack.last().map(|f| f.method.target.0).unwrap_or(0)
     }
 
     pub fn cur_asm(&self) -> &Arc<Assembly> {
@@ -137,15 +278,46 @@ impl Vm {
         Some((asm_id, m_idx))
     }
 
-    /// True for framework and natively-shimmed libraries that should keep using Rust shims
-    /// instead of executing their .NET DLL bytecode.
+    /// True for core .NET Framework and natively-shimmed libraries that should keep using Rust shims
+    /// instead of executing their .NET DLL bytecode. Pure-C# NuGet packages in `bin/` (such as
+    /// `Microsoft.Extensions.*`) are allowed to load dynamically.
     fn is_shimmed_assembly(lower: &str) -> bool {
-        lower == "mscorlib"
-            || lower == "netstandard"
-            || lower == "system"
-            || lower.starts_with("system.")
-            || lower.starts_with("microsoft.")
-            || lower == "newtonsoft.json"
+        // A classic site brings its own Json.NET, which it extends with its own classes.
+        if lower == "newtonsoft.json" { return !CLASSIC.load(std::sync::atomic::Ordering::Relaxed); }
+        matches!(
+            lower,
+            "mscorlib"
+                | "netstandard"
+                | "system"
+                | "system.core"
+                | "system.web"
+                | "system.web.extensions"
+                | "system.web.services"
+                | "system.web.applicationservices"
+                | "system.web.dynamicdata"
+                | "system.web.entity"
+                | "system.data"
+                | "system.data.datasetextensions"
+                | "system.data.linq"
+                | "system.data.sqlite"
+                | "system.xml"
+                | "system.xml.linq"
+                | "system.configuration"
+                | "system.drawing"
+                | "system.componentmodel.dataannotations"
+                | "system.enterpriseservices"
+                | "system.runtime.serialization"
+                | "system.security"
+                | "system.net.http"
+                | "system.memory"
+                | "system.buffers"
+                | "system.numerics.vectors"
+                | "system.runtime.compilerservices.unsafe"
+                | "system.text.json"
+                | "system.diagnostics.diagnosticsource"
+                | "microsoft.csharp"
+                | "microsoft.visualbasic"
+        )
     }
 
     fn register_assembly_types(&mut self, asm_id: usize) {
@@ -155,22 +327,104 @@ impl Vm {
             let row = td.extends >> 2;
             let tok = [0x0200_0000u32, 0x0100_0000, 0x1B00_0000, 0][(td.extends & 3) as usize] | row;
             let (base_name, base_asm) = asm.resolve_type_token_with_asm(tok);
-            self.type_to_asm.entry(td.full_name.clone()).or_insert(asm_id);
-            self.bases.insert(td.full_name.clone(), base_name.clone());
+            self.type_to_asm.entry(td.full_name.clone().to_string()).or_insert(asm_id);
+            self.bases.insert(td.full_name.clone().to_string(), base_name.clone().into());
+            if tok >> 24 == 0x1B {
+                if let Some(a) = asm.type_spec_args.get((row as usize).wrapping_sub(1)).filter(|a| !a.is_empty()) {
+                    self.base_args.insert(td.full_name.clone(), a.clone());
+                }
+            }
             if base_name == "System.ValueType" {
-                self.structs.insert(td.full_name.clone());
+                td.full_name.mark(STRUCT);
             }
             if !base_asm.is_empty() && !Self::is_shimmed_assembly(&base_asm.to_ascii_lowercase()) {
                 base_asm_refs.push(base_asm);
             }
         }
-        for (ty, ifaces) in &asm.interfaces {
-            self.interfaces.entry(ty.clone()).or_default().extend(ifaces.iter().cloned());
-        }
-        self.virtual_cache.clear();
+        for (ty, ifaces) in asm.generic_interfaces.iter() { self.generic_interfaces.entry(*ty).or_default().extend(ifaces); }
+        for (ty, ifaces) in asm.interfaces.iter() { self.interfaces.entry(*ty).or_default().extend(ifaces); }
+        self.forget_sites();
+        self.no_such_type.clear();
         // Ensure direct non-shimmed base-class assemblies are loaded so inheritance chains are complete.
         for dep in base_asm_refs {
             let _ = self.ensure_assembly(&dep);
+        }
+    }
+
+    /// Ensures a type by full name (with optional `, AssemblyName`) is loaded, probing `bin_dirs` if needed.
+    pub fn ensure_type(&mut self, raw_name: &str) -> bool {
+        // A constructed type (`X<A,B>`) loads through its definition.
+        let raw_name = crate::metadata::strip_args(raw_name.trim());
+        let (ty, asm_hint) = raw_name
+            .split_once(',')
+            .map(|(t, a)| (t.trim(), a.trim()))
+            .unwrap_or((raw_name.trim(), ""));
+        if ty.is_empty() {
+            return false;
+        }
+        if !asm_hint.is_empty() {
+            let _ = self.ensure_assembly(asm_hint);
+        }
+        if self.is_user_type(ty) {
+            return true;
+        }
+        if self.no_such_type.contains(ty) { return false; }
+        // Try DLLs whose name matches the top namespace prefix first (fast path, e.g. DotNetNuke.*).
+        let prefix = ty.split('.').next().unwrap_or("").to_ascii_lowercase();
+        let mut candidates: Vec<(bool, String)> = Vec::new();
+        for dir in self.bin_dirs.clone() {
+            if let Ok(rd) = std::fs::read_dir(&dir) {
+                for entry in rd.flatten() {
+                    let p = entry.path();
+                    if !entry.file_type().is_ok_and(|t| t.is_dir()) && p.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("dll")).unwrap_or(false) {
+                        if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+                            let low = stem.to_ascii_lowercase();
+                            if !self.asm_by_name.contains_key(&low)
+                                && !self.failed_assemblies.contains(&low)
+                                && !Self::is_shimmed_assembly(&low)
+                            {
+                                let matches_prefix = !prefix.is_empty() && low.starts_with(&prefix);
+                                candidates.push((matches_prefix, stem.to_string()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Sort matching prefix first
+        candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        for (_, stem) in candidates {
+            let _ = self.ensure_assembly(&stem);
+            if self.is_user_type(ty) {
+                return true;
+            }
+        }
+        self.no_such_type.insert(ty.to_string());
+        false
+    }
+
+    /// Loads all non-shimmed managed DLLs from `bin_dirs` once (mimicking ASP.NET's `bin\` preload
+    /// so `AppDomain.GetAssemblies()` / `BuildManager.GetReferencedAssemblies()` discover `IDnnStartup` types).
+    pub fn ensure_bin_assemblies(&mut self) {
+        if self.bin_preloaded {
+            return;
+        }
+        self.bin_preloaded = true;
+        let mut stems = Vec::new();
+        for dir in self.bin_dirs.clone() {
+            if let Ok(rd) = std::fs::read_dir(&dir) {
+                for entry in rd.flatten() {
+                    let p = entry.path();
+                    if !entry.file_type().is_ok_and(|t| t.is_dir()) && p.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("dll")).unwrap_or(false) {
+                        if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+                            stems.push(stem.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        for stem in stems {
+            let _ = self.ensure_assembly(&stem);
         }
     }
 
@@ -262,8 +516,43 @@ impl Vm {
 
     // ---- Types ----
 
-    pub fn base_of(&self, ty: &str) -> Option<String> {
-        self.bases.get(ty).cloned().or_else(|| types::get(ty).map(|t| t.base.clone())).filter(|b| !b.is_empty())
+    pub fn base_of(&self, ty: &str) -> Option<Name> {
+        self.bases.get(ty).copied().or_else(|| types::get(ty).map(|t| Name::new(&t.base))).filter(|b| !b.is_empty())
+    }
+
+    /// The base class with the arguments that `full` gives it.
+    pub fn base_full(&self, full: &str) -> Option<String> {
+        let plain = strip_args(full);
+        let b = self.base_of(plain)?;
+        Some(match self.base_args.get(plain) {
+            Some(a) if !b.contains('<') => { let have = crate::metadata::generic_args(full); format!("{}<{}>", b, a.iter().map(|t| subst_params(t, &have, &[])).collect::<Vec<_>>().join(",")) }
+            _ => b.to_string(),
+        })
+    }
+
+    pub fn add_script_type(&mut self, name: &str, base: &str, base_args: Vec<String>, vpath: &str) {
+        self.bases.insert(name, base.into());
+        self.base_args.insert(name, base_args.into_iter().map(Name::from).collect());
+        self.script_types.insert(name.into(), vpath.into());
+        self.forget_sites();
+    }
+
+    /// Everything that was derived from the loaded assemblies.
+    fn forget_sites(&mut self) {
+        self.virtual_cache.clear();
+        self.is_types.lock().unwrap().clear();
+        self.targs_cache.clear();
+        self.markup_types.borrow_mut().clear();
+        self.type_answers.clear();
+        self.type_handles.clear();
+        self.open_handles.clear();
+        self.members.clear();
+    }
+
+    /// The spelling of a class name that markup may write in another case.
+    pub fn declared_name(&self, n: &str) -> Option<String> {
+        if self.is_user_type(n) { return Some(n.into()); }
+        self.bases.iter().map(|b| b.0).find(|k| k.eq_ignore_ascii_case(n)).map(|k| k.to_string())
     }
 
     pub fn is_user_type(&self, ty: &str) -> bool {
@@ -271,30 +560,37 @@ impl Vm {
     }
 
     /// The nearest framework class of a user type: `ClassASPNET.GridPage` -> `System.Web.UI.Page`.
-    pub fn framework_base(&self, ty: &str) -> String {
-        let mut cur = ty.to_string();
-        while let Some(b) = self.bases.get(&cur) {
-            cur = b.clone();
-        }
+    pub fn framework_base(&self, ty: &str) -> Name {
+        let mut cur = Name::new(ty);
+        while let Some(b) = self.bases.at(cur) { cur = *b; }
         cur
     }
 
     pub fn is_type(&self, ty: &str, target: &str) -> bool {
-        let target = strip_args(target);
-        let mut cur = ty.to_string();
+        self.is_named(Name::new(ty), Name::new(target))
+    }
+
+    /// Whether the class `ty` is, derives from or implements `target`; generic arguments do not count.
+    pub fn is_named(&self, ty: Name, target: Name) -> bool {
+        let (ty, target) = (ty.plain(), target.plain());
+        if ty == target || target == "System.Object" { return true; }
+        if let Some(yes) = self.is_types.lock().unwrap().get(&(ty, target)) { return *yes; }
+        let yes = self.derives(ty, target);
+        self.is_types.lock().unwrap().insert((ty, target), yes);
+        yes
+    }
+
+    fn derives(&self, ty: Name, target: Name) -> bool {
+        let mut cur = ty;
         loop {
-            if cur == target || target == "System.Object" {
-                return true;
+            if cur == target { return true; }
+            if let Some(list) = self.interfaces.at(cur) {
+                if list.iter().any(|i| i.plain() == target || self.is_named(*i, target)) { return true; }
             }
-            if let Some(list) = self.interfaces.get(&cur) {
-                if list.iter().any(|i| strip_args(i) == target || self.is_type(i, target)) {
-                    return true;
-                }
-            }
-            match self.bases.get(&cur) {
-                Some(b) if !b.is_empty() => cur = b.clone(),
+            match self.bases.at(cur) {
+                Some(b) if !b.is_empty() => cur = b.plain(),
                 Some(_) => return false,
-                None => return types::is_a(&cur, target),
+                None => return types::is_a(&cur, &target) || cur == "System.Threading.Tasks.Task`1" && target == "System.Threading.Tasks.Task",
             }
         }
     }
@@ -309,7 +605,7 @@ impl Vm {
             if let Some(&i) = asm.type_by_name.get(ty) {
                 let td = &asm.type_defs[i];
                 return (td.field_list..td.field_end)
-                    .filter_map(|f| asm.constants.get(&(f - 1)).map(|v| (asm.field_defs[f - 1].name.clone(), *v)))
+                    .filter_map(|f| asm.constants.get(&(f - 1)).map(|v| (asm.field_defs[f - 1].name.to_string(), *v)))
                     .collect();
             }
         }
@@ -342,11 +638,18 @@ impl Vm {
             "System.Int64" | "System.UInt64" => Value::I8(0),
             "System.Double" | "System.Single" => Value::R8(0.0),
             "System.Decimal" => Value::Dec(crate::decimal::Decimal::new(0, 0)),
-            "System.DateTime" => Value::obj(ObjData::DateTime(0)),
+            "System.DateTime" => Value::obj(ObjData::DateTime(0, 0)),
             "System.TimeSpan" => Value::obj(ObjData::TimeSpan(0)),
+            // Empty views
+            "System.Memory`1" | "System.ReadOnlyMemory`1" | "System.Span`1" | "System.ReadOnlySpan`1" => Value::str(""),
             "System.Drawing.Color" | "System.Web.UI.WebControls.Unit" | "System.Web.UI.WebControls.FontUnit" => Value::str(""),
             "System.Byte" | "System.SByte" | "System.Int16" | "System.UInt16" | "System.Int32" | "System.UInt32" => Value::I4(0),
-            t if self.structs.contains(t) => Value::managed(t),
+            t if Name::find(strip_args(t)).is_some_and(|n| n.has(STRUCT)) => {
+                let v = Value::managed(strip_args(t));
+                v.setf("$struct", Value::Bool(true));
+                v.set_targs(Targs::of(&crate::metadata::generic_args(t)));
+                v
+            }
             t if self.is_enum(t) => Value::I4(0),
             _ => Value::Null,
         }
@@ -354,6 +657,8 @@ impl Vm {
 
     /// Converts an evaluation-stack value to its boxed form for a static type.
     pub fn coerce(&self, v: Value, ty: &str) -> Value {
+        // As an object, a boxed zero stays boxed: without the box it would look like null.
+        if ty == "System.Object" && matches!(v, Value::Zero(_)) { return v; }
         let v = if let Value::Zero(_) = v { v.unzero() } else { v };
         match (&v, ty) {
             (Value::Null, "System.Boolean" | "System.Int32" | "System.Char" | "System.Int64" | "System.Double" | "System.DateTime" | "System.Decimal") => self.default_of(ty),
@@ -368,41 +673,41 @@ impl Vm {
         }
     }
 
-    pub fn type_name(&self, v: &Value) -> String {
+    pub fn type_name(&self, v: &Value) -> Name {
         match v {
-            Value::Null | Value::Ref(_) => "System.Object".into(),
-            Value::Bool(_) => "System.Boolean".into(),
-            Value::I4(_) => "System.Int32".into(),
-            Value::I8(_) => "System.Int64".into(),
-            Value::R8(_) => "System.Double".into(),
-            Value::Str(_) => "System.String".into(),
-            Value::Char(_) => "System.Char".into(),
-            Value::Dec(_) => "System.Decimal".into(),
-            Value::Enum(t, _) => t.to_string(),
-            Value::Zero(t) => t.to_string(),
+            Value::Null | Value::Ref(_) => name!("System.Object"),
+            Value::Bool(_) => name!("System.Boolean"),
+            Value::I4(_) => name!("System.Int32"),
+            Value::I8(_) => name!("System.Int64"),
+            Value::R8(_) => name!("System.Double"),
+            Value::Str(_) => name!("System.String"),
+            Value::Char(_) => name!("System.Char"),
+            Value::Dec(_) => name!("System.Decimal"),
+            Value::Enum(t, _) => *t,
+            Value::Zero(t) => Name::new(t),
             Value::Obj(o) => match &*o.lock().unwrap() {
-                ObjData::Managed { type_name, .. } => type_name.clone(),
-                ObjData::Array { elem_type, .. } => format!("{}[]", elem_type.split('|').next().unwrap_or("")),
-                ObjData::List(_) => "System.Collections.Generic.List`1".into(),
-                ObjData::Map(_) | ObjData::Dict(_) => "System.Collections.Generic.Dictionary`2".into(),
-                ObjData::DateTime(_) => "System.DateTime".into(),
-                ObjData::TimeSpan(_) => "System.TimeSpan".into(),
-                ObjData::StringBuilder(_) => "System.Text.StringBuilder".into(),
-                ObjData::Writer(_) => "System.Web.UI.HtmlTextWriter".into(),
-                ObjData::Exception { type_name, .. } => type_name.clone(),
-                ObjData::HttpContextMarker => "System.Web.HttpContext".into(),
-                ObjData::HttpRequestMarker => "System.Web.HttpRequest".into(),
-                ObjData::HttpResponseMarker => "System.Web.HttpResponse".into(),
-                ObjData::HttpItemsMarker => "System.Collections.IDictionary".into(),
-                ObjData::HttpApplicationMarker => "System.Web.HttpApplication".into(),
-                ObjData::HttpCookieCollectionMarker { .. } => "System.Web.HttpCookieCollection".into(),
-                ObjData::NameValueMarker(_) => "System.Collections.Specialized.NameValueCollection".into(),
-                ObjData::HttpCookie { .. } => "System.Web.HttpCookie".into(),
-                ObjData::Uri(_) => "System.Uri".into(),
-                ObjData::Delegate { .. } | ObjData::Multicast(_) => "System.Delegate".into(),
-                ObjData::Enumerator { .. } => "System.Collections.IEnumerator".into(),
-                ObjData::Encoding(_) => "System.Text.Encoding".into(),
-                _ => "System.Object".into(),
+                ObjData::Managed { type_name, .. } => *type_name,
+                ObjData::Array { elem_type, .. } => Name::from(format!("{}[]", elem_type.split('|').next().unwrap_or(""))),
+                ObjData::List(_) => name!("System.Collections.Generic.List`1"),
+                ObjData::Map(_) | ObjData::Dict(_) => name!("System.Collections.Generic.Dictionary`2"),
+                ObjData::DateTime(..) => name!("System.DateTime"),
+                ObjData::TimeSpan(_) => name!("System.TimeSpan"),
+                ObjData::StringBuilder(_) => name!("System.Text.StringBuilder"),
+                ObjData::Writer(_) => name!("System.Web.UI.HtmlTextWriter"),
+                ObjData::Exception { type_name, .. } => Name::new(type_name),
+                ObjData::HttpContextMarker => name!("System.Web.HttpContext"),
+                ObjData::HttpRequestMarker => name!("System.Web.HttpRequest"),
+                ObjData::HttpResponseMarker => name!("System.Web.HttpResponse"),
+                ObjData::HttpItemsMarker => name!("System.Collections.IDictionary"),
+                ObjData::HttpApplicationMarker => name!("System.Web.HttpApplication"),
+                ObjData::HttpCookieCollectionMarker { .. } => name!("System.Web.HttpCookieCollection"),
+                ObjData::NameValueMarker(_) => name!("System.Collections.Specialized.NameValueCollection"),
+                ObjData::HttpCookie { .. } => name!("System.Web.HttpCookie"),
+                ObjData::Uri(_) => name!("System.Uri"),
+                ObjData::Delegate { .. } | ObjData::Multicast(_) => name!("System.Delegate"),
+                ObjData::Enumerator { .. } => name!("System.Collections.IEnumerator"),
+                ObjData::Encoding(_) => name!("System.Text.Encoding"),
+                _ => name!("System.Object"),
             },
         }
     }
@@ -414,7 +719,8 @@ impl Vm {
         }
         match v {
             Value::Null => false,
-            Value::Str(_) => matches!(t, "System.String" | "System.Collections.IEnumerable" | "System.IComparable" | "System.IConvertible"),
+            Value::Str(s) if t == "System.Guid" => crate::netfx::guid_text(s).is_some(),
+            Value::Str(_) => matches!(t, "System.String" | "System.Type" | "System.Reflection.MemberInfo" | "System.Reflection.TypeInfo" | "System.Reflection.ICustomAttributeProvider" | "System.Collections.IEnumerable" | "System.IComparable" | "System.IConvertible"),
             Value::Obj(o) => {
                 let g = o.lock().unwrap();
                 let any = |list: &[&str]| list.iter().any(|x| t.ends_with(x));
@@ -422,12 +728,22 @@ impl Vm {
                     ObjData::Managed { type_name, .. } => {
                         let n = type_name.clone();
                         drop(g);
-                        self.is_type(&n, t)
+                        if n == "System.Linq.IOrderedEnumerable`1" { return any(&["IOrderedEnumerable`1", "IOrderedQueryable`1", "Linq.IQueryable`1", "Linq.IQueryable", ".IEnumerable`1", ".IEnumerable"]); }
+                        self.is_type(&n, t) && (!target.contains('<') || self.fits_arguments(v, &n, target))
                     }
-                    ObjData::List(_) => any(&["List`1", "IList", "ICollection", "IEnumerable", "IEnumerable`1", "ICollection`1", "ArrayList", "Queue`1", "Stack`1"]),
+                    // One representation serves every sequential collection.
+                    ObjData::List(_) => matches!(t, "System.Linq.IQueryable`1" | "System.Linq.IQueryable" | "System.Linq.IOrderedQueryable`1" | "System.Linq.IOrderedEnumerable`1") || t.starts_with("System.Collections.") && !["Dictionary", "Hashtable", "Set`1", "SortedList"].iter().any(|x| t.contains(x)),
+                    ObjData::Delegate { declared, .. } if !declared.is_empty() => {
+                        let d = declared.clone();
+                        drop(g);
+                        self.delegate_is(&d, target)
+                    }
+                    ObjData::Multicast(l) if !l.is_empty() => { let first = l[0].clone(); drop(g); self.is_instance(&first, target) }
+                    ObjData::Delegate { .. } | ObjData::Multicast(_) => !self.is_user_type(t) && t != "System.String" || self.bases.get(t).map(|b| b == "System.MulticastDelegate").unwrap_or(false),
                     ObjData::Array { .. } => t.ends_with("[]") || any(&["System.Array", "IList", "IList`1", "ICollection", "IEnumerable", "IEnumerable`1"]),
-                    ObjData::Map(_) | ObjData::Dict(_) => any(&["Dictionary`2", "IDictionary", "Hashtable", "ICollection", "IEnumerable", "IEnumerable`1", "HashSet`1", "OrderedDictionary"]),
-                    ObjData::DateTime(_) => t == "System.DateTime",
+                    ObjData::Map(_) | ObjData::Dict(_) => any(&["Dictionary`2", "IDictionary", "Hashtable", "ICollection", "IEnumerable", "IEnumerable`1", "ICollection`1", "IReadOnlyCollection`1", "Set`1", "OrderedDictionary", "ListDictionary", "HybridDictionary", "SortedList", "SortedList`2"]),
+                    ObjData::Uri(_) => t == "System.Uri",
+                    ObjData::DateTime(..) => t == "System.DateTime",
                     ObjData::TimeSpan(_) => t == "System.TimeSpan",
                     ObjData::Exception { type_name, .. } => types::is_a(type_name, t),
                     ObjData::FileInfo { is_dir, .. } => match t {
@@ -438,64 +754,125 @@ impl Vm {
                     _ => !self.is_user_type(t) && !matches!(t, "System.String" | "System.Int32" | "System.Boolean"),
                 }
             }
-            Value::I4(_) => matches!(t, "System.Int32" | "System.Byte" | "System.Int16" | "System.SByte" | "System.UInt16" | "System.IComparable" | "System.IFormattable"),
+            // Every boxed primitive and enum
+            _ if matches!(t, "System.IConvertible" | "System.IComparable" | "System.IFormattable" | "System.ValueType") => true,
+            Value::I4(_) => t == "System.Int32",
             Value::I8(_) => matches!(t, "System.Int64" | "System.UInt32" | "System.UInt64"),
+            Value::Enum(own, _) if t == "System.Enum" => !small_integer(own),
             _ => self.type_name(v) == t,
         }
     }
 
+    /// For an object whose class has the generic type `target`: whether the arguments can match as well.
+    /// Only arguments that have nothing to do with each other are refused.
+    fn fits_arguments(&self, v: &Value, ty: &str, target: &str) -> bool {
+        let want = crate::metadata::generic_args(target);
+        let mut forms = Vec::new();
+        self.generic_forms(ty, v.targs().strings(), strip_args(target), &mut forms, 0);
+        let close = |x: &String, y: &String| x == y || x.contains('!') || y.contains('!') || self.is_type(x, strip_args(y)) || self.is_type(y, strip_args(x));
+        forms.is_empty() || forms.iter().any(|f| f.len() != want.len() || f.iter().zip(&want).all(|(x, y)| close(x, y)))
+    }
+
+    /// Collects the argument lists with which `ty<have>` derives from or implements `name`.
+    fn generic_forms(&self, ty: &str, have: Vec<String>, name: &str, out: &mut Vec<Vec<String>>, depth: u8) {
+        let (mut cur, mut have) = (strip_args(ty).to_string(), have);
+        while depth < 12 {
+            if cur == name && !have.is_empty() { out.push(have.clone()); }
+            for i in self.generic_interfaces.get(&cur).into_iter().flatten() {
+                let args = crate::metadata::generic_args(i).iter().map(|t| subst_params(t, &have, &[])).collect();
+                self.generic_forms(i, args, name, out, depth + 1);
+            }
+            let next = self.base_args.get(&cur).map(|a| a.iter().map(|t| subst_params(t, &have, &[])).collect()).unwrap_or_default();
+            match self.bases.get(&cur) { Some(b) if !b.is_empty() => cur = strip_args(b).to_string(), _ => return }
+            have = next;
+        }
+    }
+
+    /// Whether a delegate of type `have` can be used as `want`. Only the result of a function may be more specific.
+    fn delegate_is(&self, have: &str, want: &str) -> bool {
+        if matches!(want, "System.Delegate" | "System.MulticastDelegate" | "System.ICloneable" | "System.Runtime.Serialization.ISerializable") { return true; }
+        if strip_args(have) != strip_args(want) { return false; }
+        let (a, b) = (crate::metadata::generic_args(have), crate::metadata::generic_args(want));
+        if a.len() != b.len() { return true; }
+        let func = have.starts_with("System.Func`");
+        a.iter().zip(&b).enumerate().all(|(i, (x, y))| x == y || y.starts_with('!') || x.starts_with('!') || func && i + 1 == a.len() && self.is_type(strip_args(x), strip_args(y)) && generic_same(x, y))
+    }
+
     /// The ParseChildren setting of a class: Some(true) when child tags are properties.
     pub fn parse_children(&self, ty: &str) -> Option<bool> {
-        let mut cur = ty.to_string();
-        while let Some(&asm_id) = self.type_to_asm.get(&cur) {
+        let mut cur = Name::new(ty);
+        while let Some(&asm_id) = self.type_to_asm.at(cur) {
             let asm = &self.assemblies[asm_id];
-            if let Some(&i) = asm.type_by_name.get(&cur) {
+            if let Some(&i) = asm.type_by_name.at(cur) {
                 let parent = ((i as u32 + 1) << 5) | 3;
                 if let Some(a) = asm.custom_attrs.iter().find(|a| a.0 == parent && a.1 == "System.Web.UI.ParseChildrenAttribute") {
-                    return Some(a.2.get(2) == Some(&1));
+                    // (bool), (bool, default property) or (type of the children)
+                    return Some(if a.3.first().map(|p| p == "System.Boolean").unwrap_or(false) { a.2.get(2) == Some(&1) } else { a.2.windows(20).any(|w| w == b"ChildrenAsProperties") && a.2.last() == Some(&1) });
                 }
             }
-            cur = self.bases.get(&cur)?.clone();
+            cur = *self.bases.at(cur)?;
         }
         types::get(&cur).map(|t| t.flags.contains('p'))
     }
 
     // ---- Members ----
 
+    /// Finds a method on a type specifically within `asm_id` (prevents collisions on compiler-generated types like `<>f__AnonymousType*`).
+    pub fn find_method_in_asm(&self, asm_id: usize, ty: &str, name: &str, argc: usize, params: Option<&[Name]>, gen_arity: Option<usize>, explicit: bool) -> Option<(usize, usize)> {
+        let asm = self.assemblies.get(asm_id)?;
+        let candidates = overloads(asm, *asm.type_by_name.get(ty)?, name, argc, gen_arity, explicit);
+        let exact = params.and_then(|p| fitting(asm, &candidates, p));
+        if let Some(m) = exact { return Some((asm_id, m)); }
+        // Not the right overload: the search along the base classes decides, unless the name of the class is ambiguous.
+        if params.is_some() && self.type_to_asm.get(ty) == Some(&asm_id) { return None; }
+        candidates.into_iter().find(|&c| may_fit(&asm.method_defs[c].sig.param_types, params)).map(|c| (asm_id, c))
+    }
+
     /// Finds a method on a user type or its user-defined bases. An explicit interface implementation matches too.
-    pub fn resolve_virtual(&mut self, ty: &str, name: &str, argc: usize, params: Option<&[String]>) -> Option<(usize, usize)> {
-        if !self.bases.contains_key(ty) {
+    pub fn resolve_virtual(&mut self, ty: &str, name: &str, argc: usize, params: Option<&[Name]>) -> Option<(usize, usize)> {
+        self.resolve_virtual_gen(ty, name, argc, params, None)
+    }
+
+    pub fn resolve_virtual_gen(&mut self, ty: &str, name: &str, argc: usize, params: Option<&[Name]>, gen_arity: Option<usize>) -> Option<(usize, usize)> {
+        self.resolve_member(ty, name, argc, params, gen_arity, true)
+    }
+
+    /// Whether a call through this class can reach an explicit implementation: only a call through an interface can.
+    pub fn is_interface(&self, ty: &str) -> bool {
+        match self.type_to_asm.get(ty).and_then(|&a| Some((a, *self.assemblies[a].type_by_name.get(ty)?))) {
+            Some((a, t)) => self.assemblies[a].type_defs[t].flags & 0x20 != 0,
+            None => { let mut c = ty.rsplit(['.', '+']).next().unwrap_or("").chars(); c.next() == Some('I') && c.next().map(|c| c.is_uppercase()).unwrap_or(false) }
+        }
+    }
+
+    /// `explicit`: methods named `Interface.Method` count as well.
+    pub fn resolve_member(&mut self, ty: &str, name: &str, argc: usize, params: Option<&[Name]>, gen_arity: Option<usize>, explicit: bool) -> Option<(usize, usize)> {
+        let ty = Name::find(ty)?;
+        if !self.bases.has(ty) {
             return None;
         }
-        let key = format!("{}:{}:{}:{}", ty, name, argc, params.map(|p| p.join(",")).unwrap_or_default());
+        let key = (ty, Name::new(name), argc as u16, gen_arity.map(|g| g as i16).unwrap_or(-1), explicit, params.map(Targs::new));
         if let Some(r) = self.virtual_cache.get(&key) {
             return *r;
         }
-        let mut cur = ty.to_string();
+        let mut cur = ty;
+        while self.script_types.contains_key(cur.as_str()) {
+            cur = *self.bases.at(cur)?;
+        }
         let mut found = None;
-        while let Some(&asm_id) = self.type_to_asm.get(&cur) {
+        while let Some(&asm_id) = self.type_to_asm.at(cur) {
             let asm = &self.assemblies[asm_id];
-            let Some(&ti) = asm.type_by_name.get(&cur) else { break };
-            let td = &asm.type_defs[ti];
-            let mut candidates: Vec<usize> = Vec::new();
-            for pass in 0..2 {
-                for m in td.method_list..td.method_end {
-                    let md = &asm.method_defs[m - 1];
-                    let same = if pass == 0 { md.name == name } else { md.name.rsplit('.').next() == Some(name) && md.name.contains('.') && !md.name.starts_with('.') };
-                    if same && md.sig.param_count == argc {
-                        candidates.push(m - 1);
-                    }
-                }
-                if !candidates.is_empty() {
-                    break;
-                }
-            }
+            let Some(&ti) = asm.type_by_name.at(cur) else { break };
+            let candidates = overloads(asm, ti, name, argc, gen_arity, explicit);
             if !candidates.is_empty() {
-                let exact = params.and_then(|p| candidates.iter().find(|&&c| asm.method_defs[c].sig.param_types == p));
-                found = Some((asm_id, *exact.unwrap_or(&candidates[0])));
-                break;
+                // An override of a generic base writes the real type where the call has a generic parameter.
+                if let Some(m) = params.and_then(|p| fitting(asm, &candidates, p)) { found = Some((asm_id, m)); break; }
+                // Another overload: a base class can still declare the right one. The first candidate counts when
+                // nothing fits better.
+                if found.is_none() { found = candidates.iter().find(|&&c| may_fit(&asm.method_defs[c].sig.param_types, params)).map(|c| (asm_id, *c)); }
+                if params.is_none() { break; }
             }
-            cur = self.bases.get(&cur).cloned().unwrap_or_default();
+            cur = self.bases.at(cur).copied().unwrap_or_default();
         }
         self.virtual_cache.insert(key, found);
         found
@@ -527,8 +904,8 @@ impl Vm {
             if let Some((asm_id, m)) = self.resolve_virtual(&cur, &format!("get_{}", name), 0, None) {
                 let ret = self.assemblies[asm_id].method_defs[m].sig.ret_type.clone();
                 let v = self.exec_method_def(asm_id, m, vec![target.clone()])?.unwrap_or(Value::Null);
-                let real = ret.strip_prefix('!').and_then(|n| n.parse::<usize>().ok()).and_then(|n| target.f("$$targs").items().get(n).map(|t| t.to_display_string()));
-                return Ok(self.coerce(v, real.as_deref().unwrap_or(&ret)));
+                let real = ret.strip_prefix('!').and_then(|n| n.parse::<usize>().ok()).and_then(|n| target.targs().get(n).copied());
+                return Ok(self.coerce(v, &real.unwrap_or(ret)));
             }
             if let Some(&asm_id) = self.type_to_asm.get(&cur) {
                 let asm = &self.assemblies[asm_id];
@@ -538,7 +915,7 @@ impl Vm {
                     let is_static = fd.flags & 0x10 != 0;
                     if is_static {
                         self.ensure_cctor(&cur)?;
-                        return Ok(self.statics.get(&(cur, name.to_string())).cloned().unwrap_or_else(|| self.default_of(&ft)));
+                        return Ok(self.statics.get(&(Name::new(&cur), Name::new(name))).cloned().unwrap_or_else(|| self.default_of(&ft)));
                     }
                     if let Value::Obj(o) = target {
                         if let ObjData::Managed { fields, .. } = &*o.lock().unwrap() {
@@ -547,7 +924,7 @@ impl Vm {
                     }
                 }
             }
-            cur = self.bases.get(&cur).cloned().unwrap_or_default();
+            cur = self.bases.get(&cur).cloned().unwrap_or_default().to_string().into();
         }
         Ok(self.external(&cur, &format!("get_{}", name), vec![target.clone()], None)?.unwrap_or(Value::Null))
     }
@@ -557,27 +934,46 @@ impl Vm {
     }
 
     pub fn new_object(&mut self, ty: &str, args: Vec<Value>) -> Result<Value, String> {
-        if self.is_user_type(ty) {
-            let obj = self.allocate(ty);
-            if let Some((asm_id, m)) = self.resolve_virtual(ty, ".ctor", args.len(), None) {
+        let base = strip_args(ty);
+        if self.is_user_type(base) {
+            let targs = Targs::of(&crate::metadata::generic_args(ty));
+            let obj = self.allocate(base.into());
+            obj.set_targs(targs);
+            if let Some((asm_id, m)) = self.resolve_virtual(base, ".ctor", args.len(), None) {
                 let mut all = vec![obj.clone()];
                 all.extend(args);
-                self.exec_method_def(asm_id, m, all)?;
+                self.exec_method_def_generic(asm_id, m, all, targs, Targs::default())?;
             }
             return Ok(obj);
         }
         let mut all = vec![Value::Null];
         all.extend(args);
-        Ok(self.external(ty, ".ctor", all, None)?.unwrap_or_else(|| Value::managed(ty)))
+        Ok(self.external(base, ".ctor", all, None)?.unwrap_or_else(|| Value::managed(base)))
     }
 
-    fn allocate(&self, ty: &str) -> Value {
-        let base = self.framework_base(ty);
-        let mut fields = HashMap::new();
-        if types::get(&base).is_some() {
-            fields.insert("$type".into(), Value::Str(base));
+    /// Creates a control, page, module or handler. A class without a parameterless constructor comes from
+    /// HttpRuntime.WebObjectActivator, where the application installs its dependency injection.
+    pub fn activate(&mut self, ty: &str) -> Result<Value, String> {
+        if let Some(&id) = self.type_to_asm.get(ty) {
+            let asm = &self.assemblies[id];
+            let td = &asm.type_defs[asm.type_by_name[ty]];
+            let ctors: Vec<usize> = (td.method_list..td.method_end).map(|m| &asm.method_defs[m - 1]).filter(|m| m.name == ".ctor").map(|m| m.sig.param_count).collect();
+            if ctors.iter().any(|c| *c > 0) {
+                let key = (Name::new("System.Web.HttpRuntime"), Name::new("WebObjectActivator"));
+                match self.statics.get(&key).cloned().filter(|v| !v.is_null()) {
+                    // It also decides for a class that has both kinds of constructors.
+                    Some(services) => { let v = self.call_method(&services, "GetService", vec![Value::str(ty)])?; if !v.is_null() || !ctors.contains(&0) { return Ok(v); } }
+                    None if ctors.contains(&0) => {}
+                    None => return throw("System.MissingMethodException", format!("No parameterless constructor defined for type '{}'.", ty)),
+                }
+            }
         }
-        Value::obj(ObjData::Managed { type_name: ty.into(), fields })
+        self.new_object(ty, vec![])
+    }
+
+    /// An object whose constructor has not run.
+    pub fn new_object_raw(&mut self, ty: &str) -> Value {
+        self.allocate(Name::new(ty))
     }
 
     /// Object.ToString() with overrides and .NET number and date formats.
@@ -592,12 +988,12 @@ impl Vm {
                 if let Some(s) = crate::format::value(v, "") {
                     return Ok(s);
                 }
+                if matches!(&*o.lock().unwrap(), ObjData::Writer(_)) { return Ok(crate::webforms::render::text(v)); }
                 let ty = match &*o.lock().unwrap() {
                     ObjData::Managed { type_name, .. } => type_name.clone(),
-                    ObjData::Writer(w) => return Ok(w.buf.clone()),
                     ObjData::List(_) => return Ok("System.Collections.Generic.List`1[System.Object]".into()),
                     ObjData::Array { elem_type, .. } => return Ok(format!("{}[]", elem_type)),
-                    _ => String::new(),
+                    _ => String::new().into(),
                 };
                 if ty.is_empty() {
                     return Ok(v.to_display_string());
@@ -607,8 +1003,8 @@ impl Vm {
                 }
                 let class = self.framework_base(&ty);
                 match self.external(&class, "ToString", vec![v.clone()], None)? {
-                    Some(Value::Str(s)) => s,
-                    _ => ty,
+                    Some(Value::Str(s)) => s.to_string(),
+                    _ => ty.to_string(),
                 }
             }
             _ => v.to_display_string(),
@@ -616,12 +1012,16 @@ impl Vm {
     }
 
     pub fn ensure_cctor(&mut self, type_name: &str) -> Result<(), String> {
-        if self.initialized_types.contains(type_name) {
-            return Ok(());
-        }
-        self.initialized_types.insert(type_name.to_string());
-        if let Some((asm_id, m_idx)) = self.find_method(type_name, ".cctor") {
-            let _ = self.exec_method_def(asm_id, m_idx, vec![])?;
+        self.ensure_cctor_generic(Name::new(type_name), Targs::default())
+    }
+
+    pub fn ensure_cctor_generic(&mut self, ty: Name, targs: Targs) -> Result<(), String> {
+        if !self.initialized_types.insert((ty, targs)) { return Ok(()); }
+        if let Some((asm_id, m_idx)) = self.find_method(&ty.plain(), ".cctor") {
+            self.thread.hold += 1;
+            let r = self.exec_method_def_generic(asm_id, m_idx, vec![], targs, Targs::default());
+            self.thread.hold -= 1;
+            r?;
         }
         Ok(())
     }
@@ -635,55 +1035,54 @@ impl Vm {
         }
     }
 
+    /// Where a variable of a frame is on the stack of values.
+    fn place(&self, target: &RefTarget) -> Option<usize> {
+        match target {
+            RefTarget::Local(d, i) => self.call_stack.get(*d).map(|f| f.base + f.method.argc + i),
+            RefTarget::Arg(d, i) => self.call_stack.get(*d).map(|f| f.base + i),
+            _ => None,
+        }
+    }
+
     pub fn read_ref(&self, target: &RefTarget) -> Result<Value, String> {
-        Ok(match target {
-            RefTarget::Local(d, i) => self.call_stack.get(*d).and_then(|f| f.locals.get(*i)).cloned().unwrap_or(Value::Null),
-            RefTarget::Arg(d, i) => self.call_stack.get(*d).and_then(|f| f.args.get(*i)).cloned().unwrap_or(Value::Null),
-            RefTarget::StaticField(t, f) => self.statics.get(&(t.clone(), f.clone())).cloned().unwrap_or(Value::Null),
+        let v = match target {
+            RefTarget::Local(..) | RefTarget::Arg(..) => self.place(target).and_then(|n| self.vals.get(n)).cloned().unwrap_or(Value::Null),
+            RefTarget::StaticField(t, f) => self.statics.get(&(*t, *f)).cloned().unwrap_or(Value::Null),
             RefTarget::InstanceField(o, f) => match &*o.lock().unwrap() {
-                ObjData::Managed { fields, .. } => fields.get(f).cloned().unwrap_or(Value::Null),
+                ObjData::Managed { fields, .. } => fields.near(*f, 0).map(|x| x.1.clone()).unwrap_or(Value::Null),
                 _ => Value::Null,
             },
             RefTarget::ArrayElem(o, i) => match &*o.lock().unwrap() {
                 ObjData::Array { items, .. } => items.get(*i).cloned().unwrap_or(Value::Null),
                 _ => Value::Null,
             },
-        })
+        };
+        if let Value::Ref(inner) = v {
+            self.read_ref(&inner)
+        } else {
+            Ok(v)
+        }
     }
 
     pub fn write_ref(&mut self, val: &Value, new_val: Value) -> Result<(), String> {
         let Value::Ref(target) = val else { return Ok(()) };
-        match target {
-            RefTarget::Local(d, i) => {
-                if let Some(slot) = self.call_stack.get_mut(*d).and_then(|f| f.locals.get_mut(*i)) {
-                    *slot = new_val;
-                }
+        // What was there is dropped at the end, when no lock is held any more.
+        let _old = match target {
+            RefTarget::Local(..) | RefTarget::Arg(..) => {
+                let Some(slot) = self.place(target).and_then(|n| self.vals.get_mut(n)) else { return Ok(()) };
+                if let (Value::Ref(_), RefTarget::Arg(..)) = (&*slot, target) { let r = slot.clone(); return self.write_ref(&r, new_val); }
+                std::mem::replace(slot, new_val)
             }
-            RefTarget::Arg(d, i) => {
-                let inner = self.call_stack.get(*d).and_then(|f| f.args.get(*i)).cloned();
-                if let Some(slot) = self.call_stack.get_mut(*d).and_then(|f| f.args.get_mut(*i)) {
-                    if let Some(r @ Value::Ref(_)) = inner {
-                        return self.write_ref(&r, new_val);
-                    }
-                    *slot = new_val;
-                }
-            }
-            RefTarget::StaticField(t, f) => {
-                self.statics.insert((t.clone(), f.clone()), new_val);
-            }
-            RefTarget::InstanceField(o, f) => {
-                if let ObjData::Managed { fields, .. } = &mut *o.lock().unwrap() {
-                    fields.insert(f.clone(), new_val);
-                }
-            }
-            RefTarget::ArrayElem(o, i) => {
-                if let ObjData::Array { items, .. } = &mut *o.lock().unwrap() {
-                    if let Some(slot) = items.get_mut(*i) {
-                        *slot = new_val;
-                    }
-                }
-            }
-        }
+            RefTarget::StaticField(t, f) => self.statics.insert((*t, *f), new_val).unwrap_or(Value::Null),
+            RefTarget::InstanceField(o, f) => match &mut *o.lock().unwrap() {
+                ObjData::Managed { fields, .. } => fields.insert(*f, new_val).unwrap_or(Value::Null),
+                _ => return Ok(()),
+            },
+            RefTarget::ArrayElem(o, i) => match &mut *o.lock().unwrap() {
+                ObjData::Array { items, .. } => match items.get_mut(*i) { Some(slot) => std::mem::replace(slot, new_val), None => return Ok(()) },
+                _ => return Ok(()),
+            },
+        };
         Ok(())
     }
 
@@ -691,11 +1090,15 @@ impl Vm {
 
     pub fn invoke_delegate(&mut self, del: &Value, call_args: Vec<Value>) -> Result<Option<Value>, String> {
         let Value::Obj(o) = del else { return throw("System.NullReferenceException", "Object reference not set to an instance of an object.") };
-        let (asm_id, tok, target) = match &*o.lock().unwrap() {
-            ObjData::Delegate { asm_id, method_token, target } => (*asm_id, *method_token, (**target).clone()),
-            ObjData::Multicast(list) => (0, 0, Value::list(list.clone())),
+        let (asm_id, tok, target, del_targs, spec_args) = match &*o.lock().unwrap() {
+            ObjData::Delegate { asm_id, method_token, target, type_args, method_args, .. } => (*asm_id as usize, *method_token, (**target).clone(), *type_args, *method_args),
+            ObjData::Multicast(list) => (0, 0, Value::list(list.clone()), Targs::default(), Targs::default()),
             _ => return Err("Expected delegate object".into()),
         };
+        if asm_id == HOST {
+            let f = target.as_native::<Closure>().ok_or("Expected a closure")?;
+            return (f.0)(self, call_args);
+        }
         if tok == 0 {
             let mut last = None;
             for d in list_items(&target) {
@@ -713,7 +1116,7 @@ impl Vm {
                 if md.sig.has_this || md.sig.param_count == args.len() + 1 {
                     args.insert(0, target);
                 }
-                let r = self.exec_method_def(asm_id, row - 1, args)?;
+                let r = self.exec_method_def_generic(asm_id, row - 1, args, del_targs, spec_args)?;
                 Ok(r.map(|v| self.coerce(v, &md.sig.ret_type)))
             }
             0x0A => {
@@ -721,12 +1124,14 @@ impl Vm {
                 if !mr.class_assembly.is_empty() {
                     let _ = self.ensure_assembly(&mr.class_assembly);
                 }
-                if mr.sig.has_this {
+                if mr.sig.has_this || mr.sig.param_count == args.len() + 1 {
                     args.insert(0, target);
                 }
+                let targs = if !del_targs.is_empty() { del_targs } else { Targs::new(&mr.class_args) };
                 if self.is_user_type(&mr.class_name) {
-                    if let Some((t_asm, t_m)) = self.resolve_virtual(&mr.class_name, &mr.name, mr.sig.param_count, Some(&mr.sig.param_types)) {
-                        let r = self.exec_method_def(t_asm, t_m, args)?;
+                    let gen_arity = Some(mr.sig.generic_param_count.max(spec_args.len()));
+                    if let Some((t_asm, t_m)) = self.resolve_virtual_gen(&mr.class_name, &mr.name, mr.sig.param_count, Some(&mr.sig.param_types), gen_arity) {
+                        let r = self.exec_method_def_generic(t_asm, t_m, args, targs, spec_args)?;
                         return Ok(r.map(|v| self.coerce(v, &mr.sig.ret_type)));
                     }
                 }
@@ -744,37 +1149,77 @@ impl Vm {
         self.exec_method_def(asm_id, m_idx, args)
     }
 
-    pub fn external(&mut self, class: &str, name: &str, mut args: Vec<Value>, sig: Option<&MethodSig>) -> Result<Option<Value>, String> {
+    pub fn external(&mut self, class: &str, name: &str, args: Vec<Value>, sig: Option<&MethodSig>) -> Result<Option<Value>, String> {
+        let needs = sig.map(crate::sites::SigNeeds::of);
+        self.external_with(Name::new(class), Name::new(name), args, sig.zip(needs.as_ref()), None)
+    }
+
+    /// Finds the implementation of a framework member by its name.
+    pub fn dispatch(&mut self, class: &str, name: &str, args: Vec<Value>) -> crate::bcl::Ret {
+        match crate::bcl::dispatch(self, class, name, &args) {
+            Some(r) => { self.give_back(args); r }
+            None => match crate::webforms::dispatch(self, class, name, &args) {
+                Some(r) => r,
+                None => dispatch_external(self, class, name, args),
+            },
+        }
+    }
+
+    /// A call into the framework: the signature with what it asks for, and the call site if there is one.
+    pub fn external_with(&mut self, class: Name, name: Name, mut args: Vec<Value>, sig: Option<(&MethodSig, &crate::sites::SigNeeds)>, site: Option<&'static crate::sites::CallSite>) -> Result<Option<Value>, String> {
+        if self.trace_calls {
+            let from = self.call_stack.last().map(|f| self.assemblies[f.method.target.0].name.clone()).unwrap_or_default();
+            recent_call(format!("{}::{}/{} from {}", class, name, args.len(), from));
+        }
         for a in args.iter_mut() {
             if let Value::Zero(_) = a {
                 *a = a.unzero();
             }
         }
-        if name == "Invoke" {
-            if let Some(Value::Obj(o)) = args.first() {
-                let is_delegate = matches!(&*o.lock().unwrap(), ObjData::Delegate { .. } | ObjData::Multicast(_));
-                if is_delegate {
-                    let d = args.remove(0);
-                    return self.invoke_delegate(&d, args);
-                }
+        if matches!(name.as_str(), "Invoke" | "BeginInvoke" | "EndInvoke") && matches!(args.first(), Some(Value::Obj(o)) if matches!(&*o.lock().unwrap(), ObjData::Delegate { .. } | ObjData::Multicast(_))) {
+            let d = args.remove(0);
+            return match name.as_str() { "Invoke" => self.invoke_delegate(&d, args), "BeginInvoke" => crate::threads::begin_invoke(self, &d, &args), _ => crate::threads::end_invoke(self, &args[args.len() - 1]) };
+        }
+        // An abstract Execute reaches this point when the class is a Razor view.
+        if !self.script_types.is_empty() && name == "Execute" {
+            if let Some(path) = args.first().and_then(|t| self.script_types.get(self.type_name(t).as_str()).cloned()) {
+                crate::webforms::razor::execute(self, &args[0].clone(), &path)?;
+                return Ok(None);
             }
         }
-        if let Some(s) = sig {
-            self.web.ret_hint = s.ret_type.clone();
+        let mut outs: Vec<Value> = Vec::new();
+        let mut returns_object = false;
+        if let Some((s, n)) = sig {
+            self.web.ret_hint = s.ret_type;
+            if name == name!("GetBytes") && class == "System.BitConverter" || name == name!("Write") && class == "System.IO.BinaryWriter" { self.web.last_param = s.param_types.first().copied().unwrap_or_default(); }
+            if name == name!(".ctor") && class == name!("System.DateTime") { self.web.last_param = s.param_types.last().copied().unwrap_or_default(); }
             let offset = args.len().saturating_sub(s.param_types.len());
-            for (i, t) in s.param_types.iter().enumerate() {
-                if matches!(t.as_str(), "System.Boolean" | "System.Char") {
-                    args[offset + i] = self.coerce(std::mem::replace(&mut args[offset + i], Value::Null), t);
-                }
+            for (i, t) in &n.convert {
+                let Some(a) = args.get_mut(offset + i) else { continue };
+                let v = std::mem::take(a);
+                args[offset + i] = if *t == "System.Data.SqlDbType" { Value::Enum(*t, v.as_i64()) } else { self.coerce(v, t) };
             }
+            // A value that comes back as an object is boxed, so that 0 and false stay apart from null. `!1` of a
+            // Dictionary<string, object> is an object too, also as an out parameter.
+            let boxed = |vm: &Vm, t: &Name| *t == "System.Object" || t.starts_with('!') && t.trim_start_matches('!').parse::<usize>().ok().and_then(|n| vm.web.type_args.get(n)).map(|t| *t == "System.Object").unwrap_or(false);
+            returns_object = n.ret_object && boxed(self, &s.ret_type);
+            outs = n.outs.iter().filter(|o| boxed(self, &o.1)).filter_map(|(i, _)| args.get(offset + i).cloned()).collect();
         }
-        let result = match crate::bcl::dispatch(self, class, name, &args) {
-            Some(r) => r,
-            None => match crate::webforms::dispatch(self, class, name, &args) {
-                Some(r) => r,
-                None => dispatch_external(self, class, name, args),
-            },
+        let receiver = if self.trace_errors { args.first().map(|a| self.type_name(a)).unwrap_or_default() } else { Name::default() };
+        // The static Object.Equals(a, b) asks a.Equals(b), which the application may define.
+        if name == name!("Equals") && class == name!("System.Object") && args.len() == 2 && sig.is_some_and(|s| !s.0.has_this) {
+            return Ok(Some(Value::Bool(if args[0].is_null() || args[1].is_null() { args[0].is_null() && args[1].is_null() } else { self.same_value(&args[0].clone(), &args[1].clone(), None)? })));
+        }
+        let base_call = args.len() == 1 && args[0].is_managed();
+        let started = self.profile.is_some().then(|| (std::mem::take(&mut self.profile_child), std::time::Instant::now()));
+        let result = match site.and_then(|s| s.quick.and_then(|q| q(self, s, &args))) {
+            Some(r) => {
+                self.give_back(args);
+                r
+            }
+            None => self.dispatch(&class, &name, args),
         };
+        if let Some((outer, start)) = started { self.note_time(format!("[{}::{}]", class, name), start, outer); }
         if let Some(trace) = self.trace.as_mut() {
             let e = trace.entry((class.to_string(), name.to_string())).or_insert((0, 0));
             e.0 += 1;
@@ -782,18 +1227,30 @@ impl Vm {
                 e.1 += 1;
             }
         }
+        for o in outs.iter().filter(|_| result.is_ok()) {
+            let v = self.read_maybe_ref(o)?;
+            if v.zero_like() { self.write_ref(o, v.zero())?; }
+        }
         match result {
             Err(m) if m.starts_with("Unimplemented external method") => {
-                *self.missing.entry(format!("{}::{}", class, name)).or_insert(0) += 1;
+                // The message names the member that is missing, which may be deeper than this call.
+                let member = m.trim_start_matches("Unimplemented external method: ").to_string();
+                // The parameterless constructor of an unknown base class: the object exists already.
+                if name == ".ctor" && base_call && member == format!("{}::.ctor", class) { return Ok(None); }
+                let n = self.missing.entry(member.clone()).or_insert(0);
+                *n += 1;
+                if *n == 1 && self.trace_errors {
+                    eprintln!("MISSING {} on {}", member, receiver);
+                }
                 if self.soft {
-                    Ok(Some(sig.map(|s| self.default_of(&s.ret_type)).unwrap_or(Value::Null)))
+                    Ok(Some(sig.map(|s| self.default_of(&s.0.ret_type)).unwrap_or(Value::Null)))
                 } else {
                     Err(m)
                 }
             }
             Ok(Some(v)) => Ok(Some(match sig {
-                Some(s) if matches!(s.ret_type.as_str(), "System.Boolean" | "System.Char") => self.coerce(v, &s.ret_type),
-                Some(s) if s.ret_type == "System.Object" => v.zero(),
+                Some((_, n)) if n.ret_coerce => self.coerce(v, &n.ret),
+                Some(_) if returns_object => v.zero(),
                 // On the evaluation stack an enum is a plain integer.
                 Some(_) => match v { Value::Enum(_, n) => Value::I4(n as i32), v => v },
                 _ => v,
@@ -802,39 +1259,109 @@ impl Vm {
         }
     }
 
+    pub fn note_time(&mut self, key: String, start: std::time::Instant, outer: f64) {
+        let total = start.elapsed().as_secs_f64() * 1000.0;
+        let own = total - self.profile_child;
+        self.profile_child = outer + total;
+        if let Some(p) = self.profile.as_mut() { let e = p.entry(key).or_default(); e.0 += 1; e.1 += own; e.2 += total; }
+    }
+
+    pub fn report_profile(&mut self, what: &str) {
+        let Some(p) = self.profile.as_mut() else { return };
+        let all: Vec<_> = std::mem::take(p).into_iter().collect();
+        eprintln!("PROFILE {}: {} calls", what, all.iter().map(|e| e.1 .0 as u64).sum::<u64>());
+        for (title, by) in [("own ms", 1), ("total ms", 2), ("calls", 0)] {
+            let mut list = all.clone();
+            let key = |e: &(String, (u32, f64, f64))| match by { 0 => e.1 .0 as f64, 1 => e.1 .1, _ => e.1 .2 };
+            list.sort_by(|a, b| key(b).total_cmp(&key(a)));
+            eprintln!("  by {}", title);
+            for e in list.iter().take(if std::env::var("RUST_ASPNET_PROFILE").is_ok_and(|v| v == "all") { 9999 } else if by == 2 { 90 } else { 30 }) { eprintln!("  {:9.2} {:9.2} {:7} {}", e.1 .1, e.1 .2, e.1 .0, e.0); }
+        }
+    }
+
     pub fn exec_method_def(&mut self, asm_id: usize, m_idx: usize, args: Vec<Value>) -> Result<Option<Value>, String> {
-        let md = self.assemblies[asm_id].method_defs[m_idx].clone();
-        if md.name != ".cctor" {
-            self.ensure_cctor(&md.owner_type)?;
-        }
+        self.exec_method_def_generic(asm_id, m_idx, args, Targs::default(), Targs::default())
+    }
 
-        // Native x86-64 JIT fast path when enabled
-        if self.jit_enabled {
-            let entry = if let Some(cached) = self.jit_cache.get(&(asm_id, m_idx)) {
-                cached.clone()
-            } else {
-                let compiled = try_compile_method(&self.assemblies[asm_id], &md).ok().map(Arc::new);
-                self.jit_cache.insert((asm_id, m_idx), compiled.clone());
-                compiled
-            };
-            if let Some(cm) = entry {
-                return Ok(self.run_jit(&cm, &args));
+    pub fn exec_method_def_generic(&mut self, asm_id: usize, m_idx: usize, args: Vec<Value>, type_args: Targs, method_type_args: Targs) -> Result<Option<Value>, String> {
+        let method = self.method((asm_id, m_idx));
+        // The object knows its own generic arguments; map them to the class that declares the method.
+        let type_args = if !method.generic_owner {
+            Targs::default()
+        } else if method.def.sig.has_this {
+            let own = self.targs_on(args.first().unwrap_or(&Value::Null), method.def.owner_type);
+            if own.is_empty() { type_args } else { own }
+        } else {
+            type_args
+        };
+        self.method_ready(method, type_args)?;
+
+        // Library methods that generate IL at run time have a native version.
+        if let Some(f) = method.native { return f(self, &args); }
+        self.enter(method, args, type_args, method_type_args)
+    }
+
+    /// Runs the IL of a method that also has a native version.
+    pub fn exec_il(&mut self, t: (usize, usize), args: Vec<Value>) -> Result<Option<Value>, String> {
+        let method = self.method(t);
+        let targs = self.targs_on(args.first().unwrap_or(&Value::Null), method.def.owner_type);
+        self.enter(method, args, targs, Targs::default())
+    }
+
+    /// Native x86-64 code, if it is switched on and the method can have it.
+    pub fn try_jit(&mut self, m: &crate::sites::Method, args: &[Value]) -> Option<Option<Value>> {
+        let entry = match self.jit_cache.get(&m.target) {
+            Some(c) => c.clone(),
+            None => {
+                let c = try_compile_method(&self.assemblies[m.target.0], &m.def).ok().map(Arc::new);
+                self.jit_cache.insert(m.target, c.clone());
+                c
             }
-        }
+        };
+        entry.map(|c| self.run_jit(&c, args))
+    }
 
-        let Some(body) = md.body.clone() else { return Err(format!("Method {}::{} has no IL body", md.owner_type, md.name)) };
-        if self.call_stack.len() > 400 {
-            return Err(format!("Stack overflow in {}::{}", md.owner_type, md.name));
+    /// Replaces generic parameters with the arguments of the running method, also inside other types:
+    /// `IEnumerable`1<!!0>` -> `IEnumerable`1<X>`.
+    pub fn subst_type(&self, ty: &str) -> String {
+        match self.call_stack.last() {
+            Some(f) if ty.contains('!') => subst_params(ty, &f.type_args, &f.method_type_args),
+            _ => ty.to_string(),
         }
-        let locals = body.local_types.iter().map(|t| self.default_of(t)).collect();
-        self.call_stack.push(Frame { asm_id, has_this: md.sig.has_this, args, locals });
-        let res = self.exec_loop(&md, &body.code, &body.eh_clauses);
-        self.call_stack.pop();
-        if let (Err(e), true) = (&res, self.trace_errors) {
-            eprintln!("    at {}::{} ({})", md.owner_type, md.name, e);
-            self.trace_errors = self.trace_errors && self.call_stack.len() < 390;
+    }
+
+    /// The same for a name.
+    pub fn subst_name(&self, ty: Name) -> Name {
+        if !ty.is_open() { return ty; }
+        match self.call_stack.last() { Some(f) => subst(ty, f.type_args, f.method_type_args), None => ty }
+    }
+
+    pub fn close(&self, list: &[Name]) -> Targs {
+        match self.call_stack.last() { Some(f) => subst_all(list, f.type_args, f.method_type_args), None => Targs::new(list) }
+    }
+
+    /// Follows the base classes of `ty<targs>` up to `owner` and returns the arguments `owner` has there.
+    pub fn targs_up(&mut self, ty: Name, targs: Targs, owner: Name) -> Targs {
+        let mut cur = ty.plain();
+        if cur == owner { return targs; }
+        if let Some(t) = self.targs_cache.get(&(cur, targs, owner)) { return *t; }
+        let (key, mut have) = ((cur, targs, owner), targs);
+        while cur != owner {
+            let next = self.base_args.at(cur).map(|a| subst_all(a, have, Targs::default()));
+            let Some(b) = self.bases.at(cur) else { have = Targs::default(); break };
+            cur = *b;
+            have = next.unwrap_or_default();
         }
-        res
+        self.targs_cache.insert(key, have);
+        have
+    }
+
+    pub fn targs_on(&mut self, this: &Value, owner: Name) -> Targs {
+        let read;
+        let this = match this { Value::Ref(_) => { read = self.read_maybe_ref(this).unwrap_or(Value::Null); &read } v => v };
+        let Value::Obj(o) = this else { return Targs::default() };
+        let (ty, own) = match &*o.lock().unwrap() { ObjData::Managed { type_name, targs, .. } => (*type_name, *targs), _ => return Targs::default() };
+        self.targs_up(ty, own, owner)
     }
 
     fn run_jit(&mut self, cm: &CompiledMethod, args: &[Value]) -> Option<Value> {
@@ -865,87 +1392,7 @@ impl Vm {
             }
         }
         let (t, m) = err.strip_prefix(EX).map(|r| r.split_once('|').unwrap_or(("System.Exception", r))).unwrap_or(("System.NotImplementedException", err));
-        let mut fields = HashMap::new();
-        fields.insert("_message".to_string(), Value::str(m));
-        Value::obj(ObjData::Managed { type_name: t.into(), fields })
-    }
-
-    fn unwind(&mut self, err: String, at: usize, eh: &[EhClause]) -> Result<Pending, String> {
-        let mut finals = Vec::new();
-        if err != ABORT {
-            let ty = err.strip_prefix(EX).map(|r| r.split('|').next().unwrap_or("")).unwrap_or("System.NotImplementedException").to_string();
-            for c in eh.iter().filter(|c| at >= c.try_offset && at < c.try_offset + c.try_length) {
-                if c.flags == 0 {
-                    let target = self.resolve_type_and_load(c.class_token);
-                    if target.is_empty() || matches!(target.as_str(), "System.Exception" | "System.Object") || self.is_type(&ty, &target) {
-                        let v = self.exception_value(&err);
-                        return Ok(Pending { finals, then: Then::Catch(c.handler_offset, v) });
-                    }
-                } else if c.flags & 6 != 0 {
-                    finals.push(c.handler_offset);
-                }
-            }
-        } else {
-            finals = eh.iter().filter(|c| c.flags & 6 != 0 && at >= c.try_offset && at < c.try_offset + c.try_length).map(|c| c.handler_offset).collect();
-        }
-        if finals.is_empty() { Err(err) } else { Ok(Pending { finals, then: Then::Raise(err) }) }
-    }
-
-    fn exec_loop(&mut self, md: &MethodDef, code: &[u8], eh: &[EhClause]) -> Result<Option<Value>, String> {
-        let mut stack: Vec<Value> = Vec::with_capacity(16);
-        let mut pending: Vec<Pending> = Vec::new();
-        let mut caught: Vec<Value> = Vec::new();
-        let mut constrained: Option<String> = None;
-        let mut pc: usize = 0;
-        while pc < code.len() {
-            let at = pc;
-            let step = self.step(md, code, &mut pc, &mut stack, &mut constrained);
-            if let (Err(e), true) = (&step, self.trace_errors) {
-                eprintln!("    IL_{:04X} in {}::{}: {}", at, md.owner_type, md.name, e);
-            }
-            let mut next = match step {
-                Ok(Step::Next) => continue,
-                Ok(Step::Return(v)) => return Ok(v),
-                Ok(Step::Leave(target)) => {
-                    stack.clear();
-                    let finals = eh
-                        .iter()
-                        .filter(|c| c.flags == 2 && at >= c.try_offset && at < c.try_offset + c.try_length && !(target >= c.try_offset && target < c.try_offset + c.try_length))
-                        .map(|c| c.handler_offset)
-                        .collect();
-                    Pending { finals, then: Then::Goto(target) }
-                }
-                Ok(Step::EndFinally) => match pending.pop() {
-                    Some(p) => p,
-                    None => continue,
-                },
-                Ok(Step::Rethrow) => {
-                    let ex = caught.last().cloned().unwrap_or(Value::Null);
-                    let err = self.raise(ex);
-                    self.unwind(err, at, eh)?
-                }
-                Err(err) => {
-                    let p = self.unwind(err, at, eh)?;
-                    stack.clear();
-                    p
-                }
-            };
-            if next.finals.is_empty() {
-                match next.then {
-                    Then::Goto(t) => pc = t,
-                    Then::Catch(t, v) => {
-                        caught.push(v.clone());
-                        stack.push(v);
-                        pc = t;
-                    }
-                    Then::Raise(e) => return Err(e),
-                }
-            } else {
-                pc = next.finals.remove(0);
-                pending.push(next);
-            }
-        }
-        Ok(None)
+        Value::managed(t).with_raw("_message", Value::str(m))
     }
 
     pub fn raise(&mut self, ex: Value) -> String {
@@ -959,494 +1406,40 @@ impl Vm {
         err
     }
 
-    fn step(&mut self, md: &MethodDef, code: &[u8], pc: &mut usize, stack: &mut Vec<Value>, constrained: &mut Option<String>) -> Result<Step, String> {
-        let op = code[*pc];
-        *pc += 1;
-        let depth = self.call_stack.len() - 1;
-        macro_rules! pop { () => { stack.pop().ok_or("CIL stack underflow")? }; }
-        macro_rules! u8v { () => {{ let i = code[*pc] as usize; *pc += 1; i }}; }
-        macro_rules! branch { ($short:expr, $cond:expr) => {{
-            let d = if $short { let d = code[*pc] as i8 as isize; *pc += 1; d } else { read_i32(code, pc) as isize };
-            if $cond { *pc = (*pc as isize + d) as usize; }
-        }}; }
-        macro_rules! binary { ($f:expr) => {{ let b = pop!(); let a = pop!(); stack.push(arith(a, b, $f)?); }}; }
-        match op {
-            0x00 | 0x01 => {}
-            0x02..=0x05 => { let v = self.get_arg(op as usize - 2); stack.push(v); }
-            0x06..=0x09 => { let v = self.get_loc(op as usize - 6); stack.push(v); }
-            0x0A..=0x0D => { let v = pop!(); self.set_loc(op as usize - 0x0A, v); }
-            0x0E => { let i = u8v!(); let v = self.get_arg(i); stack.push(v); }
-            0x0F => { let i = u8v!(); stack.push(Value::Ref(RefTarget::Arg(depth, i))); }
-            0x10 => { let i = u8v!(); let v = pop!(); self.set_arg(i, v); }
-            0x11 => { let i = u8v!(); let v = self.get_loc(i); stack.push(v); }
-            0x12 => { let i = u8v!(); stack.push(Value::Ref(RefTarget::Local(depth, i))); }
-            0x13 => { let i = u8v!(); let v = pop!(); self.set_loc(i, v); }
-            0x14 => stack.push(Value::Null),
-            0x15..=0x1E => stack.push(Value::I4(op as i32 - 0x16)),
-            0x1F => { let v = code[*pc] as i8 as i32; *pc += 1; stack.push(Value::I4(v)); }
-            0x20 => stack.push(Value::I4(read_i32(code, pc))),
-            0x21 => stack.push(Value::I8(i64::from_le_bytes(read_8(code, pc)))),
-            0x22 => stack.push(Value::R8(f32::from_le_bytes(read_4(code, pc)) as f64)),
-            0x23 => stack.push(Value::R8(f64::from_le_bytes(read_8(code, pc)))),
-            0x25 => { let v = stack.last().cloned().ok_or("dup on empty stack")?; stack.push(v); }
-            0x26 => { let _ = pop!(); }
-            0x28 | 0x6F => {
-                let tok = read_u32(code, pc);
-                self.do_call(tok, op == 0x6F, constrained.take(), stack)?;
-            }
-            0x2A => {
-                return Ok(Step::Return(if md.sig.returns_void { None } else { Some(stack.pop().unwrap_or(Value::Null)) }));
-            }
-            0x2B | 0x38 => branch!(op == 0x2B, true),
-            0x2C | 0x39 => { let v = pop!(); branch!(op == 0x2C, !truthy(&v)); }
-            0x2D | 0x3A => { let v = pop!(); branch!(op == 0x2D, truthy(&v)); }
-            0x2E..=0x37 | 0x3B..=0x44 => {
-                let short = op <= 0x37;
-                let kind = if short { op - 0x2E } else { op - 0x3B };
-                let b = pop!();
-                let a = pop!();
-                let yes = match kind {
-                    0 => eq_val(&a, &b),
-                    1 => ord(&a, &b).is_ge(),
-                    2 => ord(&a, &b).is_gt(),
-                    3 => ord(&a, &b).is_le(),
-                    4 => ord(&a, &b).is_lt(),
-                    5 => !eq_val(&a, &b),
-                    6 => ord_un(&a, &b).is_ge(),
-                    7 => ord_un(&a, &b).is_gt(),
-                    8 => ord_un(&a, &b).is_le(),
-                    _ => ord_un(&a, &b).is_lt(),
-                };
-                branch!(short, yes);
-            }
-            0x45 => {
-                let count = read_u32(code, pc) as usize;
-                let targets: Vec<i32> = (0..count).map(|_| read_i32(code, pc)).collect();
-                let v = pop!().as_i32();
-                if v >= 0 && (v as usize) < count {
-                    *pc = (*pc as isize + targets[v as usize] as isize) as usize;
-                }
-            }
-            0x46..=0x50 => { let addr = pop!(); let v = self.read_maybe_ref(&addr)?; stack.push(v); }
-            0x51..=0x57 | 0xDF => { let val = pop!(); let addr = pop!(); self.write_ref(&addr, val)?; }
-            0x58 | 0xD6 | 0xD7 => binary!('+'),
-            0x59 | 0xDA | 0xDB => binary!('-'),
-            0x5A | 0xD8 | 0xD9 => binary!('*'),
-            0x5B | 0x5C => binary!('/'),
-            0x5D | 0x5E => binary!('%'),
-            0x5F => binary!('&'),
-            0x60 => binary!('|'),
-            0x61 => binary!('^'),
-            0x62 | 0x63 | 0x64 => {
-                let n = pop!().as_i32() as u32;
-                let a = pop!();
-                stack.push(match (a, op) {
-                    (Value::I8(a), 0x62) => Value::I8(a.wrapping_shl(n)),
-                    (Value::I8(a), 0x63) => Value::I8(a.wrapping_shr(n)),
-                    (Value::I8(a), _) => Value::I8((a as u64).wrapping_shr(n) as i64),
-                    (a, 0x62) => Value::I4(a.as_i32().wrapping_shl(n)),
-                    (a, 0x63) => Value::I4(a.as_i32().wrapping_shr(n)),
-                    (a, _) => Value::I4((a.as_i32() as u32).wrapping_shr(n) as i32),
-                });
-            }
-            0x65 => { let v = match pop!() { Value::R8(a) => Value::R8(-a), Value::I8(a) => Value::I8(a.wrapping_neg()), a => Value::I4(a.as_i32().wrapping_neg()) }; stack.push(v); }
-            0x66 => { let v = match pop!() { Value::I8(a) => Value::I8(!a), a => Value::I4(!a.as_i32()) }; stack.push(v); }
-            0x67 | 0x82 | 0xB3 => { let a = pop!(); stack.push(Value::I4(a.as_i64() as i8 as i32)); }
-            0x68 | 0x83 | 0xB5 => { let a = pop!(); stack.push(Value::I4(a.as_i64() as i16 as i32)); }
-            0x69 | 0x84 | 0xB7 | 0x6D | 0x88 | 0xB8 | 0xD3 | 0xD4 | 0xD5 | 0xE0 | 0x8A | 0x8B => { let a = pop!(); stack.push(if matches!(op, 0xD3 | 0xE0) && matches!(a, Value::Ref(_)) { a } else { Value::I4(a.as_i64() as i32) }); }
-            0x6A | 0x85 | 0xB9 | 0xBA => { let a = pop!(); stack.push(Value::I8(a.as_i64())); }
-            0x6E | 0x89 => { let a = pop!(); stack.push(Value::I8(if let Value::I8(_) | Value::R8(_) = a { a.as_i64() } else { a.as_i32() as u32 as i64 })); }
-            0x6B | 0x6C => { let a = pop!(); stack.push(Value::R8(if op == 0x6B { a.as_f64() as f32 as f64 } else { a.as_f64() })); }
-            0x76 => { let a = pop!(); stack.push(Value::R8(if let Value::I8(n) = a { n as u64 as f64 } else { a.as_i32() as u32 as f64 })); }
-            0xD1 | 0x87 | 0xB6 => { let a = pop!(); stack.push(Value::I4(a.as_i64() as u16 as i32)); }
-            0xD2 | 0x86 | 0xB4 => { let a = pop!(); stack.push(Value::I4(a.as_i64() as u8 as i32)); }
-            0x71 => { let _ = read_u32(code, pc); let addr = pop!(); let v = self.read_maybe_ref(&addr)?; let v = self.copy_struct(v); stack.push(v); }
-            0x81 => { let _ = read_u32(code, pc); let v = pop!(); let addr = pop!(); if let (Value::Obj(dst), Value::Obj(src)) = (&addr, &v) { copy_fields(src, dst); } else { self.write_ref(&addr, v)?; } }
-            0x72 => { let tok = read_u32(code, pc); stack.push(Value::Str(self.cur_asm().read_user_string(tok))); }
-            0x73 => { let tok = read_u32(code, pc); self.do_newobj(tok, stack)?; }
-            0x74 | 0x75 => {
-                let tok = read_u32(code, pc);
-                let target = self.resolve_type_and_load(tok);
-                let val = pop!();
-                if val.is_null() || self.is_instance(&val, &target) {
-                    stack.push(val);
-                } else if op == 0x75 {
-                    stack.push(Value::Null);
-                } else if self.strict {
-                    return throw("System.InvalidCastException", format!("Unable to cast object of type '{}' to type '{}'.", self.type_name(&val), target));
-                } else {
-                    stack.push(val);
-                }
-            }
-            0x79 => { let _ = read_u32(code, pc); }
-            0x7A => { let ex = pop!(); return Err(self.raise(ex)); }
-            0x7B | 0x7C => {
-                let tok = read_u32(code, pc);
-                let (_, fname, ftype) = self.resolve_field(tok);
-                let obj = pop!();
-                let obj = self.read_maybe_ref(&obj)?;
-                let Value::Obj(o) = obj else {
-                    if self.strict {
-                        return throw("System.NullReferenceException", "Object reference not set to an instance of an object.");
-                    }
-                    stack.push(Value::Null);
-                    return Ok(Step::Next);
-                };
-                let stored = match &*o.lock().unwrap() { ObjData::Managed { fields, .. } => fields.get(&fname).cloned(), _ => None };
-                if op == 0x7B {
-                    let v = stored.unwrap_or_else(|| self.default_of(&ftype));
-                    let v = self.copy_struct(v);
-                    stack.push(v);
-                } else {
-                    if stored.is_none() {
-                        let d = self.default_of(&ftype);
-                        if let ObjData::Managed { fields, .. } = &mut *o.lock().unwrap() { fields.insert(fname.clone(), d); }
-                    }
-                    stack.push(Value::Ref(RefTarget::InstanceField(o, fname)));
-                }
-            }
-            0x7D => {
-                let tok = read_u32(code, pc);
-                let (_, fname, _) = self.resolve_field(tok);
-                let val = pop!();
-                let obj = pop!();
-                match self.read_maybe_ref(&obj)? {
-                    Value::Obj(o) => if let ObjData::Managed { fields, .. } = &mut *o.lock().unwrap() { fields.insert(fname, val); },
-                    _ if self.strict => return throw("System.NullReferenceException", "Object reference not set to an instance of an object."),
-                    _ => {}
-                }
-            }
-            0x7E | 0x7F => {
-                let tok = read_u32(code, pc);
-                let (tname, fname, ftype) = self.resolve_field_and_load(tok);
-                if op == 0x7E && !self.is_user_type(&tname) {
-                    if let Some(v) = crate::bcl::static_field(&tname, &fname) {
-                        stack.push(v);
-                        return Ok(Step::Next);
-                    }
-                }
-                self.ensure_cctor(&tname)?;
-                let key = (tname.clone(), fname.clone());
-                if !self.statics.contains_key(&key) {
-                    let d = self.default_of(&ftype);
-                    self.statics.insert(key.clone(), d);
-                }
-                if op == 0x7E { let v = self.statics[&key].clone(); let v = self.copy_struct(v); stack.push(v); } else { stack.push(Value::Ref(RefTarget::StaticField(tname, fname))); }
-            }
-            0x80 => { let tok = read_u32(code, pc); let (t, f, _) = self.resolve_field_and_load(tok); let v = pop!(); self.statics.insert((t, f), v); }
-            0x8C => {
-                let tok = read_u32(code, pc);
-                let ty = self.resolve_type_and_load(tok);
-                let v = pop!();
-                let v = if v.is_null() && ty == "System.Nullable`1" { v } else { let t = self.nullable_arg(tok).unwrap_or(ty); let v = self.coerce(v, &t); self.copy_struct(v).zero() };
-                stack.push(v);
-            }
-            0xA5 => {
-                let tok = read_u32(code, pc);
-                let ty = self.resolve_type_and_load(tok);
-                let v = pop!().unzero();
-                if self.strict && ty != "System.Nullable`1" {
-                    let value_type = self.structs.contains(&ty) || matches!(ty.as_str(), "System.Int32" | "System.Boolean" | "System.DateTime" | "System.Decimal" | "System.Double" | "System.Int64" | "System.Char");
-                    if v.is_null() && value_type {
-                        return throw("System.NullReferenceException", "Object reference not set to an instance of an object.");
-                    }
-                    let enum_ok = matches!((&v, self.is_enum(&ty)), (Value::I4(_) | Value::Enum(..), true));
-                    if !v.is_null() && !enum_ok && !self.is_instance(&v, &ty) && !(ty == "System.Int32" && matches!(v, Value::Enum(..))) {
-                        return throw("System.InvalidCastException", "Specified cast is not valid.");
-                    }
-                }
-                let v = match v { Value::Enum(_, n) => Value::I4(n as i32), v => v };
-                let v = self.copy_struct(v);
-                stack.push(v);
-            }
-            0x8D => {
-                let tok = read_u32(code, pc);
-                let et = self.resolve_type_and_load(tok);
-                let len = pop!().as_i32().max(0) as usize;
-                let items = if self.structs.contains(&et) { (0..len).map(|_| Value::managed(&et)).collect() } else { vec![self.default_of(&et); len] };
-                stack.push(Value::obj(ObjData::Array { elem_type: et, items }));
-            }
-            0x8E => {
-                let arr = pop!();
-                if self.strict && arr.is_null() {
-                    return throw("System.NullReferenceException", "Object reference not set to an instance of an object.");
-                }
-                stack.push(Value::I4(list_items_len(&arr) as i32));
-            }
-            0x8F => { let _ = read_u32(code, pc); let i = pop!().as_i32() as usize; let arr = pop!(); if self.strict && i >= list_items_len(&arr) { return throw("System.IndexOutOfRangeException", "Index was outside the bounds of the array."); } if let Value::Obj(o) = arr { stack.push(Value::Ref(RefTarget::ArrayElem(o, i))); } else { stack.push(Value::Null); } }
-            0x90..=0x9A | 0xA3 => {
-                if op == 0xA3 { let _ = read_u32(code, pc); }
-                let idx = pop!().as_i32();
-                let arr = pop!();
-                let v = match &arr {
-                    Value::Obj(o) => match &*o.lock().unwrap() { ObjData::Array { items, .. } => items.get(idx as usize).cloned(), _ => None },
-                    _ => None,
-                };
-                if v.is_none() && self.strict {
-                    return if arr.is_null() { throw("System.NullReferenceException", "Object reference not set to an instance of an object.") } else { throw("System.IndexOutOfRangeException", "Index was outside the bounds of the array.") };
-                }
-                let v = self.copy_struct(v.unwrap_or(Value::Null));
-                stack.push(if op == 0x9A { v.zero() } else { v });
-            }
-            0x9B..=0xA2 | 0xA4 => {
-                if op == 0xA4 { let _ = read_u32(code, pc); }
-                let val = pop!().unzero();
-                let idx = pop!().as_i32() as usize;
-                if let Value::Obj(o) = pop!() {
-                    let mut g = o.lock().unwrap();
-                    if let ObjData::Array { items, elem_type } = &mut *g {
-                        let val = match (elem_type.as_str(), &val) {
-                            ("System.Char", Value::I4(n)) => Value::Char(*n as u16),
-                            ("System.Boolean", Value::I4(n)) => Value::Bool(*n != 0),
-                            _ => val,
-                        };
-                        if idx < items.len() {
-                            items[idx] = val;
-                        } else if self.strict {
-                            return throw("System.IndexOutOfRangeException", "Index was outside the bounds of the array.");
-                        }
-                    }
-                }
-            }
-            0xD0 => { let tok = read_u32(code, pc); let asm_id = self.cur_asm_id(); stack.push(Value::I8((((asm_id as u64) << 32) | (tok as u64)) as i64)); }
-            0xDD => { let d = read_i32(code, pc) as isize; return Ok(Step::Leave((*pc as isize + d) as usize)); }
-            0xDE => { let d = code[*pc] as i8 as isize; *pc += 1; return Ok(Step::Leave((*pc as isize + d) as usize)); }
-            0xDC => return Ok(Step::EndFinally),
-            0xFE => {
-                let op2 = code[*pc];
-                *pc += 1;
-                match op2 {
-                    0x01 => { let b = pop!(); let a = pop!(); stack.push(Value::I4(eq_val(&a, &b) as i32)); }
-                    0x02 => { let b = pop!(); let a = pop!(); stack.push(Value::I4(ord(&a, &b).is_gt() as i32)); }
-                    0x03 => { let b = pop!(); let a = pop!(); stack.push(Value::I4(if b.is_null() { !a.is_null() } else { ord_un(&a, &b).is_gt() } as i32)); }
-                    0x04 => { let b = pop!(); let a = pop!(); stack.push(Value::I4(ord(&a, &b).is_lt() as i32)); }
-                    0x05 => { let b = pop!(); let a = pop!(); stack.push(Value::I4(ord_un(&a, &b).is_lt() as i32)); }
-                    0x06 => { let tok = read_u32(code, pc); let asm_id = self.cur_asm_id(); stack.push(Value::I8((((asm_id as u64) << 32) | (tok as u64)) as i64)); }
-                    0x07 => {
-                        // ldvirtftn: resolve the override now, so the delegate calls the right method
-                        let cur_asm = self.cur_asm_id();
-                        let tok = self.unwrap_method_spec_in(cur_asm, read_u32(code, pc));
-                        let obj = pop!();
-                        let row = (tok & 0x00FF_FFFF) as usize;
-                        let mut out_asm = cur_asm;
-                        let mut out_tok = tok;
-                        match tok >> 24 {
-                            0x06 => {
-                                let m = self.assemblies[cur_asm].method_defs[row - 1].clone();
-                                let ty = self.type_name(&obj);
-                                if let Some((a, i)) = self.resolve_virtual(&ty, &m.name, m.sig.param_count, Some(&m.sig.param_types)) {
-                                    out_asm = a;
-                                    out_tok = 0x0600_0000 | (i as u32 + 1);
-                                }
-                            }
-                            0x0A => {
-                                let mr = self.assemblies[cur_asm].member_refs[row - 1].clone();
-                                if !mr.class_assembly.is_empty() {
-                                    let _ = self.ensure_assembly(&mr.class_assembly);
-                                }
-                                let ty = self.type_name(&obj);
-                                if let Some((a, i)) = self.resolve_virtual(&ty, &mr.name, mr.sig.param_count, Some(&mr.sig.param_types)) {
-                                    out_asm = a;
-                                    out_tok = 0x0600_0000 | (i as u32 + 1);
-                                }
-                            }
-                            _ => {}
-                        }
-                        stack.push(Value::I8((((out_asm as u64) << 32) | (out_tok as u64)) as i64));
-                    }
-                    0x09 => { let i = read_u16(code, pc); let v = self.get_arg(i); stack.push(v); }
-                    0x0A => { let i = read_u16(code, pc); stack.push(Value::Ref(RefTarget::Arg(depth, i))); }
-                    0x0B => { let i = read_u16(code, pc); let v = pop!(); self.set_arg(i, v); }
-                    0x0C => { let i = read_u16(code, pc); let v = self.get_loc(i); stack.push(v); }
-                    0x0D => { let i = read_u16(code, pc); stack.push(Value::Ref(RefTarget::Local(depth, i))); }
-                    0x0E => { let i = read_u16(code, pc); let v = pop!(); self.set_loc(i, v); }
-                    0x13 | 0x14 | 0x1E => {}
-                    0x12 => *pc += 1,
-                    0x15 => { let tok = read_u32(code, pc); let addr = pop!(); let ty = self.resolve_type_and_load(tok); let d = self.default_of(&ty); self.write_ref(&addr, d)?; }
-                    0x16 => { let tok = read_u32(code, pc); *constrained = Some(self.resolve_type_and_load(tok)); }
-                    0x1A => return Ok(Step::Rethrow),
-                    _ => return Err(format!("Unsupported 0xFE 0x{:02X} in {}::{} at pc={}", op2, md.owner_type, md.name, pc)),
-                }
-            }
-            _ => return Err(format!("Unsupported opcode 0x{:02X} in {}::{} at pc={}", op, md.owner_type, md.name, pc)),
-        }
-        Ok(Step::Next)
-    }
-
     /// Loading a user-defined struct yields a copy.
-    fn copy_struct(&self, v: Value) -> Value {
-        if self.structs.is_empty() {
-            return v;
+    /// `name` with the generic arguments that the type token gives it here.
+    pub fn full_type(&self, tok: u32, name: Name) -> Name {
+        if tok >> 24 != 0x1B || name.contains('<') { return name; }
+        let row = (tok & 0x00FF_FFFF) as usize - 1;
+        if let Some(p) = self.cur_asm().type_specs.get(row).filter(|p| p.starts_with('!')) { return self.subst_name(*p); }
+        match self.cur_asm().type_spec_args.get(row) {
+            Some(a) if !a.is_empty() => Name::from(format!("{}<{}>", name, crate::metadata::join(&self.close(a)))),
+            _ => name,
         }
-        if let Value::Obj(o) = &v {
-            if let ObjData::Managed { type_name, fields } = &*o.lock().unwrap() {
-                if self.structs.contains(type_name) {
-                    return Value::obj(ObjData::Managed { type_name: type_name.clone(), fields: fields.clone() });
-                }
-            }
-        }
-        v
     }
 
-    fn resolve_type_and_load(&mut self, tok: u32) -> String {
-        let (ty, dep) = self.cur_asm().resolve_type_token_with_asm(tok);
-        if !dep.is_empty() {
-            let _ = self.ensure_assembly(&dep);
-        }
-        ty
-    }
-
-    fn token_type(&self, tok: u32) -> String {
+    fn token_type(&self, tok: u32) -> Name {
         self.cur_asm().resolve_type_token(tok)
     }
 
-    fn nullable_arg(&self, tok: u32) -> Option<String> {
+    pub fn nullable_arg(&self, tok: u32) -> Option<Name> {
         if tok >> 24 != 0x1B || self.token_type(tok) != "System.Nullable`1" {
             return None;
         }
-        self.cur_asm().type_spec_args.get((tok & 0x00FF_FFFF) as usize - 1)?.first().cloned()
+        self.cur_asm().type_spec_args.get((tok & 0x00FF_FFFF) as usize - 1)?.first().copied()
     }
 
-    fn do_call(&mut self, token: u32, virt: bool, constrained: Option<String>, stack: &mut Vec<Value>) -> Result<(), String> {
-        let cur_asm = self.cur_asm_id();
-        let spec_args = if token >> 24 == 0x2B { self.assemblies[cur_asm].method_specs[(token & 0x00FF_FFFF) as usize - 1].type_args.clone() } else { Vec::new() };
-        let tok = self.unwrap_method_spec_in(cur_asm, token);
-        let row = (tok & 0x00FF_FFFF) as usize;
-        let (class, name, sig, def, class_args) = match tok >> 24 {
-            0x06 => {
-                let md = self.assemblies[cur_asm].method_defs[row - 1].clone();
-                (md.owner_type.clone(), md.name.clone(), md.sig.clone(), Some((cur_asm, row - 1)), Vec::new())
-            }
-            0x0A => {
-                let mr = self.assemblies[cur_asm].member_refs[row - 1].clone();
-                if self.trace.is_some() && cur_asm == 0 {
-                    self.ran_refs.insert(row);
-                }
-                if !mr.class_assembly.is_empty() {
-                    let _ = self.ensure_assembly(&mr.class_assembly);
-                }
-                (mr.class_name.clone(), mr.name.clone(), mr.sig.clone(), None, mr.class_args.clone())
-            }
-            _ => return Err(format!("Unsupported call token 0x{:08X}", tok)),
-        };
-        let argc = sig.param_count + sig.has_this as usize;
-        if stack.len() < argc {
-            return Err(format!("CIL stack underflow: need {}, have {}", argc, stack.len()));
-        }
-        let mut args = stack.split_off(stack.len() - argc);
-        let mut target_def = def;
-        if sig.has_this {
-            if let Some(t) = &constrained {
-                let v = self.read_maybe_ref(&args[0])?;
-                args[0] = self.coerce(v, t);
-            }
-            if virt {
-                let this = self.read_maybe_ref(&args[0])?;
-                if this.is_null() && self.strict && !name.starts_with("get_HasValue") {
-                    if self.trace_errors {
-                        eprintln!("    null target for {}::{}", class, name);
-                    }
-                    return throw("System.NullReferenceException", "Object reference not set to an instance of an object.");
-                }
-                let is_virtual = def.map(|(a, d)| self.assemblies[a].method_defs[d].flags & 0x40 != 0).unwrap_or(true);
-                if is_virtual {
-                    let ty = self.type_name(&this);
-                    if let Some(m) = self.resolve_virtual(&ty, &name, sig.param_count, Some(&sig.param_types)) {
-                        target_def = Some(m);
-                    } else if let Some((a, d)) = def {
-                        if self.assemblies[a].method_defs[d].body.is_none() {
-                            target_def = None;
-                        }
-                    }
-                }
-            }
-        }
-        if target_def.is_none() && def.is_none() && self.is_user_type(&class) {
-            target_def = self.resolve_virtual(&class, &name, sig.param_count, Some(&sig.param_types));
-        }
-        let ret = match target_def {
-            Some((a, m)) if self.assemblies[a].method_defs[m].body.is_some() => {
-                // If a struct local was allocated before its dependency DLL was loaded, materialize it before .ctor runs.
-                if name == ".ctor" && sig.has_this && self.structs.contains(&class) && matches!(args.first(), Some(Value::Ref(_))) {
-                    if self.read_maybe_ref(&args[0])?.is_null() {
-                        let inst = self.allocate(&class);
-                        self.write_ref(&args[0], inst)?;
-                    }
-                }
-                self.exec_method_def(a, m, args)?
-            }
-            _ => {
-                if sig.has_this && !(class == "System.Nullable`1" && name == ".ctor") && class != "System.Runtime.CompilerServices.TaskAwaiter" {
-                    args[0] = self.read_maybe_ref(&args[0])?;
-                }
-                self.web.type_args = if spec_args.is_empty() { class_args.clone() } else { spec_args };
-                for (i, t) in sig.param_types.iter().enumerate() {
-                    if let Some(real) = t.strip_prefix('!').and_then(|n| n.parse::<usize>().ok()).and_then(|n| class_args.get(n)) {
-                        let k = args.len() - sig.param_types.len() + i;
-                        args[k] = self.coerce(args[k].clone(), real);
-                    }
-                }
-                self.external(&class, &name, args, Some(&sig))?
-            }
-        };
-        if !sig.returns_void {
-            stack.push(ret.unwrap_or(Value::Null));
-        }
-        Ok(())
+    /// The generic arguments a delegate needs later: those of the class that declares the method
+    /// and those of the method, both resolved in the method that creates the delegate.
+    pub fn delegate_args(&self, asm_id: usize, tok: u32) -> (Targs, Targs) {
+        let own = self.call_stack.last().map(|f| f.type_args).unwrap_or_default();
+        let method = if tok >> 24 == 0x2B { self.close(&self.assemblies[asm_id].method_specs[(tok & 0x00FF_FFFF) as usize - 1].type_args) } else { Targs::default() };
+        let tok = self.unwrap_method_spec_in(asm_id, tok);
+        let class = if tok >> 24 == 0x0A { self.close(&self.assemblies[asm_id].member_refs[(tok & 0x00FF_FFFF) as usize - 1].class_args) } else { Targs::default() };
+        (if class.is_empty() { own } else { class }, method)
     }
 
-    fn do_newobj(&mut self, token: u32, stack: &mut Vec<Value>) -> Result<(), String> {
-        let cur_asm = self.cur_asm_id();
-        let tok = self.unwrap_method_spec_in(cur_asm, token);
-        let row = (tok & 0x00FF_FFFF) as usize;
-        let (class, sig, def, class_args) = match tok >> 24 {
-            0x06 => {
-                let md = self.assemblies[cur_asm].method_defs[row - 1].clone();
-                (md.owner_type.clone(), md.sig.clone(), Some((cur_asm, row - 1)), Vec::new())
-            }
-            0x0A => {
-                let mr = self.assemblies[cur_asm].member_refs[row - 1].clone();
-                if self.trace.is_some() && cur_asm == 0 {
-                    self.ran_refs.insert(row);
-                }
-                if !mr.class_assembly.is_empty() {
-                    let _ = self.ensure_assembly(&mr.class_assembly);
-                }
-                let def = self.resolve_virtual(&mr.class_name, ".ctor", mr.sig.param_count, Some(&mr.sig.param_types));
-                (mr.class_name.clone(), mr.sig.clone(), def, mr.class_args.clone())
-            }
-            _ => return Err(format!("Unsupported newobj token 0x{:08X}", tok)),
-        };
-        let n = sig.param_count;
-        if stack.len() < n {
-            return Err("CIL stack underflow in newobj".into());
-        }
-        let mut args = stack.split_off(stack.len() - n);
-        if sig.param_types.len() == 2 && sig.param_types[1] == "System.IntPtr" {
-            let packed = args[1].as_i64() as u64;
-            let del_asm = (packed >> 32) as usize;
-            let del_tok = (packed & 0xFFFF_FFFF) as u32;
-            stack.push(Value::obj(ObjData::Delegate { asm_id: del_asm, method_token: del_tok, target: Box::new(args[0].clone()) }));
-            return Ok(());
-        }
-        if let Some((a, m)) = def {
-            let obj = self.allocate(&class);
-            if !class_args.is_empty() {
-                obj.setf("$$targs", Value::list(class_args.iter().map(|a| Value::str(a.as_str())).collect()));
-            }
-            args.insert(0, obj.clone());
-            self.exec_method_def(a, m, args)?;
-            stack.push(obj);
-        } else {
-            args.insert(0, Value::Null);
-            self.web.type_args = class_args;
-            let ret = self.external(&class, ".ctor", args, Some(&sig))?;
-            stack.push(ret.filter(|v| !v.is_null() || class == "System.Nullable`1").unwrap_or_else(|| Value::managed(&class)));
-        }
-        Ok(())
-    }
-
-    fn unwrap_method_spec_in(&self, asm_id: usize, tok: u32) -> u32 {
+    pub fn unwrap_method_spec_in(&self, asm_id: usize, tok: u32) -> u32 {
         if (tok >> 24) == 0x2B {
             let row = (tok & 0x00FF_FFFF) as usize;
             self.assemblies[asm_id].method_specs.get(row.saturating_sub(1)).map(|ms| ms.method_token).unwrap_or(tok)
@@ -1455,63 +1448,88 @@ impl Vm {
         }
     }
 
-    fn resolve_field(&self, tok: u32) -> (String, String, String) {
-        let asm = self.cur_asm();
-        let row = (tok & 0x00FF_FFFF) as usize;
-        match tok >> 24 {
-            0x04 => asm.field_defs.get(row.saturating_sub(1)).map(|f| (f.owner_type.clone(), f.name.clone(), f.type_name.clone())).unwrap_or_default(),
-            0x0A => asm.member_refs.get(row.saturating_sub(1)).map(|m| (m.class_name.clone(), m.name.clone(), m.sig.ret_type.clone())).unwrap_or_default(),
-            _ => Default::default(),
-        }
-    }
+}
 
-    fn resolve_field_and_load(&mut self, tok: u32) -> (String, String, String) {
-        let row = (tok & 0x00FF_FFFF) as usize;
-        if tok >> 24 == 0x0A {
-            if let Some(m) = self.cur_asm().member_refs.get(row.saturating_sub(1)).cloned() {
-                if !m.class_assembly.is_empty() {
-                    let _ = self.ensure_assembly(&m.class_assembly);
-                }
-                return (m.class_name.clone(), m.name.clone(), m.sig.ret_type.clone());
-            }
-        }
-        self.resolve_field(tok)
-    }
+/// Integer types that share one representation on the evaluation stack and only differ in a box.
+/// Equal parameter types, where a generic parameter on either side stands for any type.
+fn same_open(have: &[Name], want: &[Name]) -> bool {
+    have.iter().zip(want).all(|(a, b)| a == b || a.is_open() || b.is_open())
+}
 
-    fn get_arg(&self, i: usize) -> Value {
-        let Some(f) = self.call_stack.last() else { return Value::Null };
-        let v = f.args.get(i).cloned().unwrap_or(Value::Null);
-        if i == 0 && f.has_this { v } else { self.copy_struct(v) }
-    }
+/// The methods of a class with this name, number of parameters and number of generic parameters.
+fn overloads(asm: &Assembly, ti: usize, name: &str, argc: usize, gen_arity: Option<usize>, explicit: bool) -> Vec<usize> {
+    let td = &asm.type_defs[ti];
+    let list = |hit: &dyn Fn(&MethodDef) -> bool| -> Vec<usize> {
+        (td.method_list..td.method_end).map(|m| m - 1).filter(|&m| { let md = &asm.method_defs[m]; md.sig.param_count == argc && gen_arity.map(|g| md.sig.generic_param_count == g).unwrap_or(true) && hit(md) }).collect()
+    };
+    let name = Name::find(name);
+    let own = name.map(|n| list(&|md| md.name == n)).unwrap_or_default();
+    if !own.is_empty() || !explicit { return own; }
+    // `Interface.Method`
+    list(&|md| !md.name.starts_with('.') && md.name.rsplit_once('.').is_some_and(|x| name.is_some_and(|n| x.1 == n)))
+}
 
-    fn set_arg(&mut self, i: usize, v: Value) {
-        if let Some(slot) = self.call_stack.last_mut().and_then(|f| f.args.get_mut(i)) {
-            *slot = v;
-        }
-    }
+/// The overload with exactly these parameter types, or one that only differs in generic parameters.
+fn fitting(asm: &Assembly, candidates: &[usize], params: &[Name]) -> Option<usize> {
+    let types = |c: &&usize| &asm.method_defs[**c].sig.param_types;
+    candidates.iter().find(|c| types(c) == params).or_else(|| candidates.iter().find(|c| same_open(types(c), params))).copied()
+}
 
-    fn get_loc(&self, i: usize) -> Value {
-        let v = self.call_stack.last().and_then(|f| f.locals.get(i)).cloned().unwrap_or(Value::Null);
-        self.copy_struct(v)
-    }
+/// Whether a method can be the one that a call means, although its parameter types are written differently: generic
+/// parameters are open on one side. An index by number never reaches an indexer by name, though.
+fn may_fit(have: &[Name], want: Option<&[Name]>) -> bool {
+    let plain = |t: &Name| matches!(t.as_str(), "System.String" | "System.Int32" | "System.Int64" | "System.Boolean" | "System.Double" | "System.Decimal" | "System.DateTime" | "System.Guid");
+    want.map(|w| have.iter().zip(w).all(|(a, b)| a == b || a.is_open() || b.is_open() || !(plain(a) && plain(b)))).unwrap_or(true)
+}
 
-    fn set_loc(&mut self, i: usize, v: Value) {
-        if let Some(slot) = self.call_stack.last_mut().and_then(|f| f.locals.get_mut(i)) {
-            *slot = v;
-        }
+pub fn small_integer(t: &str) -> bool {
+    matches!(t, "System.Byte" | "System.SByte" | "System.Int16" | "System.UInt16")
+}
+
+/// A boxed Byte, SByte, Int16 or UInt16: a number that remembers its type.
+pub fn box_small(v: Value, t: &str) -> Result<Value, Value> {
+    match v {
+        Value::I4(n) if small_integer(t) => Ok(Value::Enum(t.into(), n as i64)),
+        v => Err(v),
     }
 }
 
-enum Step {
-    Next,
-    Return(Option<Value>),
-    Leave(usize),
-    EndFinally,
-    Rethrow,
+/// The struct inside a box, as a value of its own.
+pub fn unboxed(v: Value) -> Value {
+    if let Value::Obj(o) = &v {
+        if let ObjData::Managed { type_name, targs, fields } = &*o.lock().unwrap() {
+            if fields.has(name!("$boxed")) { let mut fields = fields.clone(); fields.remove("$boxed"); return Value::obj(ObjData::Managed { type_name: *type_name, targs: *targs, fields }); }
+        }
+    }
+    v
 }
 
-fn copy_fields(src: &Arc<std::sync::Mutex<ObjData>>, dst: &Arc<std::sync::Mutex<ObjData>>) {
-    if Arc::ptr_eq(src, dst) {
+/// Replaces `!n` with `targs[n]` and `!!n` with `margs[n]` anywhere in a type name.
+pub fn subst_params<S: AsRef<str>>(ty: &str, targs: &[S], margs: &[S]) -> String {
+    if !ty.contains('!') {
+        return ty.to_string();
+    }
+    let mut out = String::with_capacity(ty.len() + 32);
+    let mut rest = ty;
+    while let Some(i) = rest.find('!') {
+        out.push_str(&rest[..i]);
+        let method = rest[i..].starts_with("!!");
+        let num = &rest[i + 1 + method as usize..];
+        let len = num.bytes().take_while(|b| b.is_ascii_digit()).count();
+        let end = i + 1 + method as usize + len;
+        let list = if method { margs } else { targs };
+        match num[..len].parse::<usize>().ok().and_then(|n| list.get(n)) {
+            Some(t) => out.push_str(t.as_ref()),
+            None => out.push_str(&rest[i..end]),
+        }
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+pub fn copy_fields(src: &ObjRef, dst: &ObjRef) {
+    if ObjRef::ptr_eq(src, dst) {
         return;
     }
     let copy = match &*src.lock().unwrap() {
@@ -1533,7 +1551,7 @@ pub fn list_items(v: &Value) -> Vec<Value> {
     }
 }
 
-fn list_items_len(v: &Value) -> usize {
+pub fn list_items_len(v: &Value) -> usize {
     match v {
         Value::Obj(o) => match &*o.lock().unwrap() {
             ObjData::List(i) | ObjData::Array { items: i, .. } => i.len(),
@@ -1566,14 +1584,14 @@ pub fn arith(a: Value, b: Value, op: char) -> Result<Value, String> {
     Ok(if wide { Value::I8(r) } else { Value::I4(r as i32) })
 }
 
-fn ord(a: &Value, b: &Value) -> Ordering {
+pub fn ord(a: &Value, b: &Value) -> Ordering {
     if matches!(a, Value::R8(_)) || matches!(b, Value::R8(_)) {
         return a.as_f64().partial_cmp(&b.as_f64()).unwrap_or(Ordering::Equal);
     }
     a.as_i64().cmp(&b.as_i64())
 }
 
-fn ord_un(a: &Value, b: &Value) -> Ordering {
+pub fn ord_un(a: &Value, b: &Value) -> Ordering {
     if matches!(a, Value::R8(_)) || matches!(b, Value::R8(_)) {
         return ord(a, b);
     }
@@ -1581,41 +1599,25 @@ fn ord_un(a: &Value, b: &Value) -> Ordering {
 }
 
 /// brtrue: a boxed value is a non-null reference, whatever it contains.
-fn truthy(v: &Value) -> bool {
+pub fn truthy(v: &Value) -> bool {
     matches!(v, Value::Zero(_) | Value::Enum(..)) || v.as_bool()
 }
 
-fn eq_val(a: &Value, b: &Value) -> bool {
+/// Same arguments, or at least one side has none.
+fn generic_same(a: &str, b: &str) -> bool {
+    let (x, y) = (crate::metadata::generic_args(a), crate::metadata::generic_args(b));
+    x.is_empty() || y.is_empty() || x == y
+}
+
+pub fn eq_val(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Null, Value::Null) => true,
         (Value::Null, o) | (o, Value::Null) => matches!(o, Value::I4(0) | Value::I8(0)),
         (Value::Str(x), Value::Str(y)) => x == y,
-        (Value::Obj(x), Value::Obj(y)) => Arc::ptr_eq(x, y),
+        (Value::Obj(x), Value::Obj(y)) => ObjRef::ptr_eq(x, y),
         (Value::Obj(_), _) | (_, Value::Obj(_)) => false,
         (Value::R8(_), _) | (_, Value::R8(_)) => a.as_f64() == b.as_f64(),
         _ => a.as_i64() == b.as_i64(),
     }
 }
 
-fn read_4(code: &[u8], pc: &mut usize) -> [u8; 4] {
-    *pc += 4;
-    code[*pc - 4..*pc].try_into().unwrap()
-}
-
-fn read_8(code: &[u8], pc: &mut usize) -> [u8; 8] {
-    *pc += 8;
-    code[*pc - 8..*pc].try_into().unwrap()
-}
-
-fn read_u16(code: &[u8], pc: &mut usize) -> usize {
-    *pc += 2;
-    u16::from_le_bytes([code[*pc - 2], code[*pc - 1]]) as usize
-}
-
-fn read_u32(code: &[u8], pc: &mut usize) -> u32 {
-    u32::from_le_bytes(read_4(code, pc))
-}
-
-fn read_i32(code: &[u8], pc: &mut usize) -> i32 {
-    i32::from_le_bytes(read_4(code, pc))
-}

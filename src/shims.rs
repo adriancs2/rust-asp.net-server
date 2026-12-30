@@ -3,10 +3,11 @@ use hmac::Hmac;
 use rand::RngCore;
 use rusthttp::{ambient, utility, HttpCookie, SameSite};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::text::Name;
 use crate::datetime::{
     format_ticks_compact, format_ticks_iso, now_utc_ticks, system_time_to_ticks,
     ticks_to_system_time, TICKS_PER_SEC,
@@ -20,6 +21,9 @@ pub fn dispatch_external(
     method_name: &str,
     mut args: Vec<Value>,
 ) -> Result<Option<Value>, String> {
+    if let Some(res) = crate::sqlclient_shim::dispatch_sqlclient(class_name, method_name, &args) {
+        return res;
+    }
     if let Some(res) = crate::sqlite_shim::dispatch_sqlite(class_name, method_name, args.clone()) {
         return res;
     }
@@ -36,10 +40,14 @@ pub fn dispatch_external(
             let packed = args.get(2).map(|v| v.as_i64() as u64).unwrap_or(0);
             let asm_id = (packed >> 32) as usize;
             let method_token = (packed & 0xFFFF_FFFF) as u32;
+            let (type_args, method_args) = vm.delegate_args(asm_id, method_token);
             Ok(Some(Value::obj(ObjData::Delegate {
-                asm_id,
+                asm_id: asm_id as u32,
                 method_token,
                 target: Box::new(target),
+                type_args,
+                method_args,
+                declared: Name::default(),
             })))
         }
         (c, "Invoke")
@@ -57,7 +65,7 @@ pub fn dispatch_external(
             let msg = args.get(1).map(|v| v.to_display_string()).unwrap_or_default();
             if let Some(Value::Obj(o)) = args.first() {
                 if let ObjData::Managed { ref mut fields, .. } = *o.lock().unwrap() {
-                    fields.insert("_message".into(), Value::Str(msg));
+                    fields.insert("_message", Value::str(msg));
                 }
             }
             Ok(None)
@@ -75,7 +83,7 @@ pub fn dispatch_external(
             } else {
                 String::new()
             };
-            Ok(Some(Value::Str(msg)))
+            Ok(Some(Value::str(msg)))
         }
 
         // ---- Tuple ----
@@ -100,128 +108,29 @@ pub fn dispatch_external(
             Ok(Some(Value::Null))
         }
 
-        // ---- System.Text.RegularExpressions.Regex ----
-        ("System.Text.RegularExpressions.Regex", ".ctor") => {
-            let pat = args.get(1).map(|v| v.to_display_string()).unwrap_or_default();
-            Ok(Some(Value::obj(ObjData::Managed {
-                type_name: "System.Text.RegularExpressions.Regex".into(),
-                fields: HashMap::from([("pattern".into(), Value::Str(pat))]),
-            })))
-        }
-        ("System.Text.RegularExpressions.Regex", "Replace") => {
-            // Static: Replace(input, pattern, replacement_or_evaluator[, options])
-            // Instance: Replace(this, input, replacement_or_evaluator)
-            let is_instance = matches!(args.first(), Some(Value::Obj(_)));
-            let (input, pattern, repl_val) = if is_instance {
-                let pat = if let Some(Value::Obj(o)) = args.first() {
-                    if let ObjData::Managed { ref fields, .. } = *o.lock().unwrap() {
-                        fields.get("pattern").map(|v| v.to_display_string()).unwrap_or_default()
-                    } else { String::new() }
-                } else { String::new() };
-                (
-                    args.get(1).map(|v| v.to_display_string()).unwrap_or_default(),
-                    pat,
-                    args.get(2).cloned().unwrap_or(Value::Null),
-                )
-            } else {
-                (
-                    args.first().map(|v| v.to_display_string()).unwrap_or_default(),
-                    args.get(1).map(|v| v.to_display_string()).unwrap_or_default(),
-                    args.get(2).cloned().unwrap_or(Value::Null),
-                )
-            };
-            let is_delegate = matches!(&repl_val, Value::Obj(o) if matches!(*o.lock().unwrap(), ObjData::Delegate { .. }));
-            let out = match regex::Regex::new(&pattern) {
-                Ok(re) if is_delegate => {
-                    let mut result = String::with_capacity(input.len());
-                    let mut last = 0usize;
-                    for caps in re.captures_iter(&input) {
-                        if let Some(m0) = caps.get(0) {
-                            result.push_str(&input[last..m0.start()]);
-                            let groups: Vec<Value> = (0..caps.len())
-                                .map(|i| Value::Str(caps.get(i).map(|g| g.as_str().to_string()).unwrap_or_default()))
-                                .collect();
-                            let match_obj = Value::obj(ObjData::Tuple(groups));
-                            let rep = vm
-                                .invoke_delegate(&repl_val, vec![match_obj])?
-                                .map(|v| v.to_display_string())
-                                .unwrap_or_default();
-                            result.push_str(&rep);
-                            last = m0.end();
-                        }
-                    }
-                    result.push_str(&input[last..]);
-                    result
-                }
-                Ok(re) => re.replace_all(&input, repl_val.to_display_string().as_str()).into_owned(),
-                Err(_) => input,
-            };
-            Ok(Some(Value::Str(out)))
-        }
-        ("System.Text.RegularExpressions.Match", "get_Groups") => {
-            Ok(Some(args.first().cloned().unwrap_or(Value::Null)))
-        }
-        ("System.Text.RegularExpressions.GroupCollection", "get_Item") => {
-            let idx = args.get(1).map(|v| v.as_i32() as usize).unwrap_or(0);
-            if let Some(Value::Obj(o)) = args.first() {
-                if let ObjData::Tuple(ref groups) = *o.lock().unwrap() {
-                    return Ok(Some(groups.get(idx).cloned().unwrap_or(Value::Str(String::new()))));
-                }
-            }
-            Ok(Some(Value::Str(String::new())))
-        }
-        ("System.Text.RegularExpressions.Capture", "get_Value")
-        | ("System.Text.RegularExpressions.Group", "get_Value")
-        | ("System.Text.RegularExpressions.Match", "get_Value") => {
-            let s = match args.first() {
-                Some(Value::Str(s)) => s.clone(),
-                Some(Value::Obj(o)) => {
-                    if let ObjData::Tuple(ref groups) = *o.lock().unwrap() {
-                        groups.first().map(|v| v.to_display_string()).unwrap_or_default()
-                    } else { String::new() }
-                }
-                _ => String::new(),
-            };
-            Ok(Some(Value::Str(s)))
-        }
-        ("System.Text.RegularExpressions.Regex", "IsMatch") => {
-            let is_instance = matches!(args.first(), Some(Value::Obj(_)));
-            let (input, pattern) = if is_instance {
-                let pat = if let Some(Value::Obj(o)) = args.first() {
-                    if let ObjData::Managed { ref fields, .. } = *o.lock().unwrap() {
-                        fields.get("pattern").map(|v| v.to_display_string()).unwrap_or_default()
-                    } else { String::new() }
-                } else { String::new() };
-                (args.get(1).map(|v| v.to_display_string()).unwrap_or_default(), pat)
-            } else {
-                (
-                    args.first().map(|v| v.to_display_string()).unwrap_or_default(),
-                    args.get(1).map(|v| v.to_display_string()).unwrap_or_default(),
-                )
-            };
-            let matched = regex::Regex::new(&pattern).map(|re| re.is_match(&input)).unwrap_or(false);
-            Ok(Some(Value::I4(if matched { 1 } else { 0 })))
-        }
-
         // ---- System.Object / IDisposable / Monitor ----
         ("System.Object", ".ctor") | ("System.IDisposable", "Dispose") => Ok(None),
         ("System.Object", "ToString") => {
             let s = args.first().map(|v| v.to_display_string()).unwrap_or_default();
-            Ok(Some(Value::Str(s)))
+            Ok(Some(Value::str(s)))
         }
         ("System.Type", "GetTypeFromHandle") => {
             let packed = args.first().map(|v| v.as_i64() as u64).unwrap_or(0);
             let asm_id = (packed >> 32) as usize;
             let tok = (packed & 0xFFFF_FFFF) as u32;
-            let (name, dep) = vm
+            let (raw_name, dep) = vm
                 .assemblies
                 .get(asm_id)
                 .map(|a| a.resolve_type_token_with_asm(tok))
                 .unwrap_or_default();
+            // typeof(X<A>) keeps its arguments; typeof(X<>) has none.
+            let targs = if tok >> 24 == 0x1B { vm.assemblies.get(asm_id).and_then(|a| a.type_spec_args.get((tok & 0x00FF_FFFF) as usize - 1)).cloned().unwrap_or_default() } else { Vec::new() };
+            let raw_name = if targs.is_empty() { raw_name } else { Name::from(format!("{}<{}>", raw_name, crate::metadata::join(&targs))) };
+            let name = vm.subst_type(&raw_name);
             if !dep.is_empty() {
                 let _ = vm.ensure_assembly(&dep);
             }
-            Ok(Some(Value::Str(name)))
+            Ok(Some(Value::str(name)))
         }
         ("System.Type", "op_Equality") => {
             let a = args.first().map(|v| v.to_display_string()).unwrap_or_default();
@@ -245,8 +154,8 @@ pub fn dispatch_external(
                             // Skip compiler-generated backing fields when reflecting public fields
                             if !fd.name.starts_with('<') {
                                 items.push(Value::obj(ObjData::Tuple(vec![
-                                    Value::Str(tname.clone()),
-                                    Value::Str(fd.name.clone()),
+                                    Value::str(tname.clone()),
+                                    Value::str(fd.name.clone()),
                                 ])));
                             }
                         }
@@ -266,9 +175,9 @@ pub fn dispatch_external(
                         if let Some(fd) = asm.field_defs.get(f - 1) {
                             if let Some(prop) = fd.name.strip_prefix('<').and_then(|s| s.strip_suffix(">k__BackingField")) {
                                 items.push(Value::obj(ObjData::Tuple(vec![
-                                    Value::Str(tname.clone()),
-                                    Value::Str(prop.to_string()),
-                                    Value::Str(fd.name.clone()),
+                                    Value::str(tname.clone()),
+                                    Value::str(prop.to_string()),
+                                    Value::str(fd.name.clone()),
                                 ])));
                             }
                         }
@@ -285,7 +194,7 @@ pub fn dispatch_external(
                     items.get(1).map(|v| v.to_display_string()).unwrap_or_default()
                 } else { String::new() }
             } else { String::new() };
-            Ok(Some(Value::Str(name)))
+            Ok(Some(Value::str(name)))
         }
         ("System.Reflection.FieldInfo", "get_FieldType")
         | ("System.Reflection.PropertyInfo", "get_PropertyType") => {
@@ -322,17 +231,36 @@ pub fn dispatch_external(
             Ok(Some(Value::Null))
         }
         ("System.Activator", "CreateInstance") => {
-            let tname = args.first().map(|v| v.to_display_string()).unwrap_or_default();
-            let obj = Value::obj(ObjData::Managed {
-                type_name: tname.clone(),
-                fields: HashMap::new(),
-            });
-            if let Some((asm_id, m_idx)) = vm.find_method(&tname, ".ctor") {
-                let _ = vm.exec_method_def(asm_id, m_idx, vec![obj.clone()]);
+            let raw_tname = if args.is_empty() {
+                vm.web.type_args.first().cloned().unwrap_or_default()
+            } else {
+                args.first().map(|v| v.to_display_string()).unwrap_or_default().into()
+            };
+            let tname = vm.subst_type(&raw_tname);
+            if !tname.is_empty() && !vm.is_user_type(&tname) {
+                let _ = vm.ensure_type(&tname);
             }
+            // (Type), (Type, bool nonPublic), (Type, params object[] args)
+            let ctor_args = match args.get(1) {
+                None | Some(Value::Bool(_)) | Some(Value::Null) => Vec::new(),
+                Some(v @ Value::Obj(o)) if matches!(&*o.lock().unwrap(), ObjData::Array { .. }) => v.items(),
+                Some(_) => args[1..].to_vec(),
+            };
+            let base = crate::metadata::strip_args(&tname).to_string();
+            if vm.is_user_type(&base) && !ctor_args.is_empty() && vm.resolve_virtual(&base, ".ctor", ctor_args.len(), None).is_none() {
+                return crate::vm::throw("System.MissingMethodException", format!("Constructor on type '{}' not found.", tname));
+            }
+            let obj = vm.new_object(&tname, ctor_args)?;
             Ok(Some(obj))
         }
-        ("System.Nullable", "GetUnderlyingType") => Ok(Some(Value::Null)),
+        ("System.Nullable", "GetUnderlyingType") => {
+            let tname = args.first().map(|v| v.to_display_string()).unwrap_or_default();
+            if let Some(inner) = tname.strip_prefix("System.Nullable`1<").and_then(|s| s.strip_suffix('>')) {
+                Ok(Some(Value::str(inner.to_string())))
+            } else {
+                Ok(Some(Value::Null))
+            }
+        }
         ("System.Convert", "ChangeType") => {
             let v = args.first().cloned().unwrap_or(Value::Null);
             let target = args.get(1).map(|t| t.to_display_string()).unwrap_or_default();
@@ -341,7 +269,7 @@ pub fn dispatch_external(
                 "System.Int64" => Value::I8(v.to_display_string().trim().parse::<i64>().unwrap_or(v.as_i64())),
                 "System.Double" => Value::R8(v.to_display_string().trim().parse::<f64>().unwrap_or(v.as_f64())),
                 "System.Boolean" => Value::Bool(v.as_bool()),
-                "System.String" => Value::Str(v.to_display_string()),
+                "System.String" => Value::str(v.to_display_string()),
                 _ => v,
             };
             Ok(Some(out))
@@ -364,7 +292,7 @@ pub fn dispatch_external(
         }
         ("System.Convert", "ToString") => {
             let v = args.first().cloned().unwrap_or(Value::Null);
-            Ok(Some(Value::Str(v.to_display_string())))
+            Ok(Some(Value::str(v.to_display_string())))
         }
         ("System.Threading.Monitor", "Enter") => {
             if args.len() == 2 {
@@ -384,18 +312,18 @@ pub fn dispatch_external(
                         for it in items {
                             out.push_str(&it.to_display_string());
                         }
-                        return Ok(Some(Value::Str(out)));
+                        return Ok(Some(Value::str(out)));
                     }
                 }
             }
             for a in &args {
                 out.push_str(&a.to_display_string());
             }
-            Ok(Some(Value::Str(out)))
+            Ok(Some(Value::str(out)))
         }
         ("System.String", "Format") => {
             if args.is_empty() {
-                return Ok(Some(Value::Str(String::new())));
+                return Ok(Some(Value::str(String::new())));
             }
             let fmt = args[0].to_display_string();
             let mut fmt_args: Vec<String> = Vec::new();
@@ -422,7 +350,7 @@ pub fn dispatch_external(
                 res = res.replace(&format!("{{{}}}", i), val);
             }
             res = res.replace("{{", "{").replace("}}", "}");
-            Ok(Some(Value::Str(res)))
+            Ok(Some(Value::str(res)))
         }
         ("System.String", "IsNullOrEmpty") => {
             let empty = match args.first() {
@@ -463,25 +391,25 @@ pub fn dispatch_external(
             Ok(Some(Value::I4(if eq { 1 } else { 0 })))
         }
         ("System.String", "ToLower") | ("System.String", "ToLowerInvariant") => {
-            Ok(Some(Value::Str(args.first().map(|v| v.to_display_string()).unwrap_or_default().to_lowercase())))
+            Ok(Some(Value::str(args.first().map(|v| v.to_display_string()).unwrap_or_default().to_lowercase())))
         }
         ("System.String", "ToUpper") | ("System.String", "ToUpperInvariant") => {
-            Ok(Some(Value::Str(args.first().map(|v| v.to_display_string()).unwrap_or_default().to_uppercase())))
+            Ok(Some(Value::str(args.first().map(|v| v.to_display_string()).unwrap_or_default().to_uppercase())))
         }
         ("System.String", "Trim") => {
-            Ok(Some(Value::Str(args.first().map(|v| v.to_display_string()).unwrap_or_default().trim().to_string())))
+            Ok(Some(Value::str(args.first().map(|v| v.to_display_string()).unwrap_or_default().trim().to_string())))
         }
         ("System.String", "TrimEnd") => {
             let s = args.first().map(|v| v.to_display_string()).unwrap_or_default();
             let chars = extract_char_array(args.get(1));
             let out = if chars.is_empty() { s.trim_end().to_string() } else { s.trim_end_matches(|c| chars.contains(&c)).to_string() };
-            Ok(Some(Value::Str(out)))
+            Ok(Some(Value::str(out)))
         }
         ("System.String", "TrimStart") => {
             let s = args.first().map(|v| v.to_display_string()).unwrap_or_default();
             let chars = extract_char_array(args.get(1));
             let out = if chars.is_empty() { s.trim_start().to_string() } else { s.trim_start_matches(|c| chars.contains(&c)).to_string() };
-            Ok(Some(Value::Str(out)))
+            Ok(Some(Value::str(out)))
         }
         ("System.String", "StartsWith") => {
             let s = args.first().map(|v| v.to_display_string()).unwrap_or_default();
@@ -533,7 +461,7 @@ pub fn dispatch_external(
                     _ => {}
                 }
             }
-            Ok(Some(Value::Str(parts.join(&sep))))
+            Ok(Some(Value::str(parts.join(&sep))))
         }
         ("System.String", "Compare") => {
             let a = args.first().map(|v| v.to_display_string()).unwrap_or_default();
@@ -556,7 +484,7 @@ pub fn dispatch_external(
                     s.replace(&old, &new)
                 }
             };
-            Ok(Some(Value::Str(out)))
+            Ok(Some(Value::str(out)))
         }
         ("System.String", "Substring") => {
             let s = args.first().map(|v| v.to_display_string()).unwrap_or_default();
@@ -568,7 +496,7 @@ pub fn dispatch_external(
             } else {
                 chars[start..].iter().collect()
             };
-            Ok(Some(Value::Str(out)))
+            Ok(Some(Value::str(out)))
         }
         ("System.String", "get_Length") => {
             let s = args.first().map(|v| v.to_display_string()).unwrap_or_default();
@@ -583,9 +511,9 @@ pub fn dispatch_external(
             let s = args.first().map(|v| v.to_display_string()).unwrap_or_default();
             let chars = extract_char_array(args.get(1));
             let parts: Vec<Value> = if chars.is_empty() {
-                s.split_whitespace().map(|p| Value::Str(p.to_string())).collect()
+                s.split_whitespace().map(|p| Value::str(p.to_string())).collect()
             } else {
-                s.split(|c| chars.contains(&c)).map(|p| Value::Str(p.to_string())).collect()
+                s.split(|c| chars.contains(&c)).map(|p| Value::str(p.to_string())).collect()
             };
             Ok(Some(Value::obj(ObjData::Array { elem_type: "System.String".into(), items: parts })))
         }
@@ -594,9 +522,9 @@ pub fn dispatch_external(
         ("System.Text.StringBuilder", ".ctor") => {
             let init = match args.get(1) {
                 Some(Value::Str(s)) => s.clone(),
-                _ => String::new(),
+                _ => String::new().into(),
             };
-            Ok(Some(Value::obj(ObjData::StringBuilder(init))))
+            Ok(Some(Value::obj(ObjData::StringBuilder(init.to_string()))))
         }
         ("System.Text.StringBuilder", "Append") => {
             let text = args.get(1).map(|v| v.to_display_string()).unwrap_or_default();
@@ -611,10 +539,10 @@ pub fn dispatch_external(
         ("System.Text.StringBuilder", "ToString") => {
             if let Some(Value::Obj(o)) = args.first() {
                 if let ObjData::StringBuilder(ref s) = *o.lock().unwrap() {
-                    return Ok(Some(Value::Str(s.clone())));
+                    return Ok(Some(Value::str(s.clone())));
                 }
             }
-            Ok(Some(Value::Str(String::new())))
+            Ok(Some(Value::str(String::new())))
         }
         ("System.Text.Encoding", "get_UTF8") | ("System.Text.UTF8Encoding", ".ctor") => {
             Ok(Some(Value::obj(ObjData::Encoding("utf-8".into()))))
@@ -634,17 +562,17 @@ pub fn dispatch_external(
                 "X2" => format!("{:02X}", b),
                 _ => b.to_string(),
             };
-            Ok(Some(Value::Str(out)))
+            Ok(Some(Value::str(out)))
         }
         ("System.Int32", "ToString") => {
             let n = vm.read_maybe_ref(&args[0])?.as_i32();
             let fmt = args.get(1).map(|v| v.to_display_string()).unwrap_or_default();
             let out = if fmt == "x" { format!("{:x}", n) } else if fmt == "X" { format!("{:X}", n) } else { n.to_string() };
-            Ok(Some(Value::Str(out)))
+            Ok(Some(Value::str(out)))
         }
         ("System.Double", "ToString") => {
             let f = vm.read_maybe_ref(&args[0])?.as_f64();
-            Ok(Some(Value::Str(f.to_string())))
+            Ok(Some(Value::str(f.to_string())))
         }
         ("System.Boolean", "ToString") => {
             let b = vm.read_maybe_ref(&args[0])?.as_bool();
@@ -664,29 +592,29 @@ pub fn dispatch_external(
         ("System.Math", "Min") => Ok(Some(Value::I4(args[0].as_i32().min(args[1].as_i32())))),
 
         // ---- DateTime / TimeSpan ----
-        ("System.DateTime", "get_UtcNow") | ("System.DateTime", "get_Now") => Ok(Some(Value::obj(ObjData::DateTime(now_utc_ticks())))),
-        ("System.DateTime", "get_MinValue") => Ok(Some(Value::obj(ObjData::DateTime(0)))),
+        ("System.DateTime", "get_UtcNow") => Ok(Some(Value::date_k(now_utc_ticks(), crate::datetime::UTC))),
+        ("System.DateTime", "get_MinValue") => Ok(Some(Value::obj(ObjData::DateTime(0, 0)))),
         ("System.DateTime", "AddSeconds") => {
             let val = vm.read_maybe_ref(&args[0])?;
             let add = (args[1].as_f64() * (TICKS_PER_SEC as f64)) as i64;
-            Ok(Some(Value::obj(ObjData::DateTime(extract_ticks(&val) + add))))
+            Ok(Some(val.date_like(extract_ticks(&val) + add)))
         }
         ("System.DateTime", "AddMinutes") => {
             let val = vm.read_maybe_ref(&args[0])?;
             let add = (args[1].as_f64() * 60.0 * (TICKS_PER_SEC as f64)) as i64;
-            Ok(Some(Value::obj(ObjData::DateTime(extract_ticks(&val) + add))))
+            Ok(Some(val.date_like(extract_ticks(&val) + add)))
         }
         ("System.DateTime", "AddHours") => {
             let val = vm.read_maybe_ref(&args[0])?;
             let add = (args[1].as_f64() * 3600.0 * (TICKS_PER_SEC as f64)) as i64;
-            Ok(Some(Value::obj(ObjData::DateTime(extract_ticks(&val) + add))))
+            Ok(Some(val.date_like(extract_ticks(&val) + add)))
         }
         ("System.DateTime", "ToString") => {
             let val = vm.read_maybe_ref(&args[0])?;
             let fmt = args.get(1).map(|v| v.to_display_string()).unwrap_or_default();
             let ticks = extract_ticks(&val);
             let out = if fmt == "yyyyMMddHHmmss" { format_ticks_compact(ticks) } else { format_ticks_iso(ticks) };
-            Ok(Some(Value::Str(out)))
+            Ok(Some(Value::str(out)))
         }
         ("System.DateTime", "op_Equality") => Ok(Some(Value::I4(if extract_ticks(&args[0]) == extract_ticks(&args[1]) { 1 } else { 0 }))),
         ("System.DateTime", "op_GreaterThan") => Ok(Some(Value::I4(if extract_ticks(&args[0]) > extract_ticks(&args[1]) { 1 } else { 0 }))),
@@ -694,12 +622,12 @@ pub fn dispatch_external(
         ("System.DateTime", "op_Subtraction") => Ok(Some(Value::obj(ObjData::TimeSpan(extract_ticks(&args[0]) - extract_ticks(&args[1]))))),
         ("System.DateTime", "Add") => {
             let val = vm.read_maybe_ref(&args[0])?;
-            Ok(Some(Value::obj(ObjData::DateTime(extract_ticks(&val) + extract_ticks(&args[1])))))
+            Ok(Some(val.date_like(extract_ticks(&val) + extract_ticks(&args[1]))))
         }
         ("System.DateTime", "AddDays") => {
             let val = vm.read_maybe_ref(&args[0])?;
             let add = (args[1].as_f64() * 86_400.0 * (TICKS_PER_SEC as f64)) as i64;
-            Ok(Some(Value::obj(ObjData::DateTime(extract_ticks(&val) + add))))
+            Ok(Some(val.date_like(extract_ticks(&val) + add)))
         }
         ("System.TimeSpan", "FromDays") => {
             let ticks = (args[0].as_f64() * 86_400.0 * (TICKS_PER_SEC as f64)) as i64;
@@ -736,7 +664,7 @@ pub fn dispatch_external(
             let n = vm.read_maybe_ref(&args[0])?.as_i64();
             let fmt = args.get(1).map(|v| v.to_display_string()).unwrap_or_default();
             let out = if fmt == "x" { format!("{:x}", n) } else if fmt == "X" { format!("{:X}", n) } else { n.to_string() };
-            Ok(Some(Value::Str(out)))
+            Ok(Some(Value::str(out)))
         }
         ("System.Int32", "Parse") => {
             let s = args.first().map(|v| v.to_display_string()).unwrap_or_default();
@@ -746,11 +674,11 @@ pub fn dispatch_external(
             let mut b = [0u8; 16];
             rand::thread_rng().fill_bytes(&mut b);
             let hex: String = b.iter().map(|x| format!("{:02x}", x)).collect();
-            Ok(Some(Value::Str(hex)))
+            Ok(Some(Value::str(hex)))
         }
         ("System.Guid", "ToString") => {
             let val = vm.read_maybe_ref(&args[0])?;
-            Ok(Some(Value::Str(val.to_display_string())))
+            Ok(Some(Value::str(val.to_display_string())))
         }
         ("System.TimeSpan", "FromTicks") => Ok(Some(Value::obj(ObjData::TimeSpan(args[0].as_i64())))),
         ("System.TimeSpan", "get_Ticks") => {
@@ -789,21 +717,54 @@ pub fn dispatch_external(
                 let s = a.to_display_string();
                 if !s.is_empty() { p.push(s); }
             }
-            Ok(Some(Value::Str(p.to_string_lossy().into_owned())))
+            Ok(Some(Value::str(p.to_string_lossy().into_owned())))
         }
         ("System.IO.Path", "GetFullPath") => {
             let s = args[0].to_display_string();
             let p = Path::new(&s);
             let abs = if p.is_absolute() { p.to_path_buf() } else { std::env::current_dir().unwrap_or_default().join(p) };
-            Ok(Some(Value::Str(abs.to_string_lossy().into_owned())))
+            Ok(Some(Value::str(abs.to_string_lossy().into_owned())))
         }
         ("System.IO.Path", "GetDirectoryName") => {
             let s = args[0].to_display_string();
-            Ok(Some(Value::Str(Path::new(&s).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())))
+            Ok(Some(Value::str(Path::new(&s).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())))
         }
         ("System.IO.Path", "GetFileName") => {
             let s = args[0].to_display_string();
-            Ok(Some(Value::Str(Path::new(&s).file_name().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())))
+            Ok(Some(Value::str(Path::new(&s).file_name().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())))
+        }
+        ("System.IO.Path", "GetFileNameWithoutExtension") => {
+            let s = args[0].to_display_string();
+            Ok(Some(Value::str(Path::new(&s).file_stem().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())))
+        }
+        ("System.IO.Path", "IsPathRooted") => {
+            let s = args[0].to_display_string();
+            let rooted = s.starts_with('/') || s.starts_with('\\') || (s.len() >= 2 && s.as_bytes()[1] == b':');
+            Ok(Some(Value::Bool(rooted)))
+        }
+        ("System.IO.Path", "GetPathRoot") => {
+            let s = args[0].to_display_string();
+            let root = if s.len() >= 3 && s.as_bytes()[1] == b':' && (s.as_bytes()[2] == b'\\' || s.as_bytes()[2] == b'/') {
+                s[..3].to_string()
+            } else if s.len() >= 2 && s.as_bytes()[1] == b':' {
+                s[..2].to_string()
+            } else if s.starts_with('\\') || s.starts_with('/') {
+                s[..1].to_string()
+            } else {
+                String::new()
+            };
+            Ok(Some(Value::str(root)))
+        }
+        ("System.IO.Path", "GetTempPath") => {
+            Ok(Some(Value::str(std::env::temp_dir().to_string_lossy().into_owned())))
+        }
+        ("System.IO.Path", "GetInvalidFileNameChars") => {
+            let chars = ['"', '<', '>', '|', '\0', ':', '*', '?', '\\', '/'];
+            Ok(Some(Value::obj(ObjData::Array { elem_type: "System.Char".into(), items: chars.iter().map(|&c| Value::Char(c as u16)).collect() })))
+        }
+        ("System.IO.Path", "GetInvalidPathChars") => {
+            let chars = ['"', '<', '>', '|', '\0'];
+            Ok(Some(Value::obj(ObjData::Array { elem_type: "System.Char".into(), items: chars.iter().map(|&c| Value::Char(c as u16)).collect() })))
         }
         ("System.IO.File", "Exists") => {
             let s = args[0].to_display_string();
@@ -812,17 +773,17 @@ pub fn dispatch_external(
         ("System.IO.File", "GetLastWriteTimeUtc") => {
             let s = args[0].to_display_string();
             let ticks = fs::metadata(&s).and_then(|m| m.modified()).map(system_time_to_ticks).unwrap_or(0);
-            Ok(Some(Value::obj(ObjData::DateTime(ticks))))
+            Ok(Some(Value::date_k(ticks, crate::datetime::UTC)))
         }
         ("System.IO.File", "ReadAllText") => {
             let s = args[0].to_display_string();
             let content = fs::read_to_string(&s).map_err(|e| format!("File.ReadAllText({}): {}", s, e))?;
-            Ok(Some(Value::Str(content)))
+            Ok(Some(Value::str(content)))
         }
         ("System.IO.File", "ReadAllLines") => {
             let s = args[0].to_display_string();
             let content = fs::read_to_string(&s).map_err(|e| format!("File.ReadAllLines({}): {}", s, e))?;
-            let items: Vec<Value> = content.lines().map(|l| Value::Str(l.to_string())).collect();
+            let items: Vec<Value> = content.lines().map(|l| Value::str(l.to_string())).collect();
             Ok(Some(Value::obj(ObjData::Array { elem_type: "System.String".into(), items })))
         }
         ("System.IO.File", "WriteAllText") => {
@@ -853,10 +814,25 @@ pub fn dispatch_external(
             Ok(Some(Value::Null))
         }
         ("System.IO.Directory", "GetFiles") => {
+            let pat = args.get(1).map(|v| v.to_display_string().to_ascii_lowercase()).unwrap_or_default();
             let mut items = Vec::new();
             if let Ok(rd) = fs::read_dir(args[0].to_display_string()) {
                 for e in rd.flatten() {
-                    if e.path().is_file() { items.push(Value::Str(e.path().to_string_lossy().into_owned())); }
+                    if e.path().is_file() {
+                        let fname = e.path().file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+                        let ok = if pat.is_empty() || pat == "*" || pat == "*.*" {
+                            true
+                        } else if let Some(ext) = pat.strip_prefix('*') {
+                            fname.ends_with(ext)
+                        } else if let Some(pre) = pat.strip_suffix('*') {
+                            fname.starts_with(pre)
+                        } else {
+                            fname == pat
+                        };
+                        if ok {
+                            items.push(Value::str(e.path().to_string_lossy().into_owned()));
+                        }
+                    }
                 }
             }
             Ok(Some(Value::obj(ObjData::Array { elem_type: "System.String".into(), items })))
@@ -865,7 +841,7 @@ pub fn dispatch_external(
             let mut items = Vec::new();
             if let Ok(rd) = fs::read_dir(args[0].to_display_string()) {
                 for e in rd.flatten() {
-                    if e.path().is_dir() { items.push(Value::Str(e.path().to_string_lossy().into_owned())); }
+                    if e.path().is_dir() { items.push(Value::str(e.path().to_string_lossy().into_owned())); }
                 }
             }
             Ok(Some(Value::obj(ObjData::Array { elem_type: "System.String".into(), items })))
@@ -953,7 +929,7 @@ pub fn dispatch_external(
                     ObjData::List(v) | ObjData::Array { items: v, .. } => v.clone(),
                     ObjData::Dict(m) => m
                         .iter()
-                        .map(|(k, v)| Value::obj(ObjData::Tuple(vec![Value::Str(k.clone()), v.clone()])))
+                        .map(|(k, v)| Value::obj(ObjData::Tuple(vec![Value::str(k.clone()), v.clone()])))
                         .collect(),
                     _ => Vec::new(),
                 }
@@ -986,7 +962,7 @@ pub fn dispatch_external(
         ("System.Collections.Generic.Dictionary`2", ".ctor")
         | ("System.Collections.Generic.SortedDictionary`2", ".ctor")
         | ("System.Collections.Concurrent.ConcurrentDictionary`2", ".ctor") => {
-            Ok(Some(Value::obj(ObjData::Dict(HashMap::new()))))
+            Ok(Some(Value::obj(ObjData::Dict(HashMap::default()))))
         }
         ("System.Collections.Generic.Dictionary`2", "Add")
         | ("System.Collections.Generic.Dictionary`2", "set_Item")
@@ -1088,7 +1064,7 @@ pub fn dispatch_external(
             pairs.sort_by(|a, b| a.0.cmp(&b.0));
             let items: Vec<Value> = pairs
                 .into_iter()
-                .map(|(k, v)| Value::obj(ObjData::Tuple(vec![Value::Str(k), v])))
+                .map(|(k, v)| Value::obj(ObjData::Tuple(vec![Value::str(k), v])))
                 .collect();
             Ok(Some(Value::obj(ObjData::Enumerator { items, index: -1 })))
         }
@@ -1099,7 +1075,7 @@ pub fn dispatch_external(
                 if let ObjData::Dict(ref m) = *o.lock().unwrap() { m.keys().cloned().collect() } else { Vec::new() }
             } else { Vec::new() };
             keys.sort();
-            Ok(Some(Value::obj(ObjData::List(keys.into_iter().map(Value::Str).collect()))))
+            Ok(Some(Value::obj(ObjData::List(keys.into_iter().map(Value::str).collect()))))
         }
         ("System.Collections.Concurrent.ConcurrentDictionary`2", "TryRemove") => {
             let key = args.get(1).map(|v| v.to_display_string()).unwrap_or_default();
@@ -1122,7 +1098,7 @@ pub fn dispatch_external(
                 if let ObjData::Dict(ref m) = *o.lock().unwrap() { m.get(&key).cloned() } else { None }
             } else { None };
             let final_val = if let Some(old) = existing {
-                vm.invoke_delegate(&update_fn, vec![Value::Str(key.clone()), old])?.unwrap_or(add_val)
+                vm.invoke_delegate(&update_fn, vec![Value::str(key.clone()), old])?.unwrap_or(add_val)
             } else {
                 add_val
             };
@@ -1186,16 +1162,59 @@ pub fn dispatch_external(
             let packed = args.get(2).map(|v| v.as_i64() as u64).unwrap_or(0);
             let asm_id = (packed >> 32) as usize;
             let method_token = (packed & 0xFFFF_FFFF) as u32;
-            Ok(Some(Value::obj(ObjData::Delegate { asm_id, method_token, target: Box::new(target) })))
+            let (type_args, method_args) = vm.delegate_args(asm_id, method_token);
+            Ok(Some(Value::obj(ObjData::Delegate { asm_id: asm_id as u32, method_token, target: Box::new(target), type_args, method_args, declared: Name::default() })))
         }
         ("System.IO.Path", "GetExtension") => {
             let s = args[0].to_display_string();
             let ext = Path::new(&s).extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-            Ok(Some(Value::Str(ext)))
+            Ok(Some(Value::str(ext)))
         }
         ("System.IO.DirectoryInfo", ".ctor") => {
             let p = args.get(1).map(|v| v.to_display_string()).unwrap_or_default();
             Ok(Some(Value::obj(ObjData::FileInfo { path: p, is_dir: true })))
+        }
+        ("System.IO.FileInfo", ".ctor") => {
+            let p = args.get(1).map(|v| v.to_display_string()).unwrap_or_default();
+            Ok(Some(Value::obj(ObjData::FileInfo { path: p, is_dir: false })))
+        }
+        ("System.IO.FileSystemInfo", "get_Exists")
+        | ("System.IO.FileInfo", "get_Exists")
+        | ("System.IO.DirectoryInfo", "get_Exists") => {
+            let exists = if let Some(Value::Obj(o)) = args.first() {
+                if let ObjData::FileInfo { path: ref p, is_dir } = *o.lock().unwrap() {
+                    if is_dir { Path::new(p).is_dir() } else { Path::new(p).is_file() }
+                } else { false }
+            } else { false };
+            Ok(Some(Value::Bool(exists)))
+        }
+        ("System.IO.FileSystemInfo", "get_Attributes")
+        | ("System.IO.FileInfo", "get_Attributes")
+        | ("System.IO.DirectoryInfo", "get_Attributes") => {
+            let attr = if let Some(Value::Obj(o)) = args.first() {
+                if let ObjData::FileInfo { path: ref p, is_dir } = *o.lock().unwrap() {
+                    if is_dir || Path::new(p).is_dir() { 0x10 } else { 0x80 } // Directory=0x10, Normal=0x80
+                } else { 0x80 }
+            } else { 0x80 };
+            Ok(Some(Value::I4(attr)))
+        }
+        ("System.IO.FileSystemInfo", "get_LastWriteTimeUtc")
+        | ("System.IO.FileInfo", "get_LastWriteTimeUtc")
+        | ("System.IO.DirectoryInfo", "get_LastWriteTimeUtc") => {
+            let ticks = if let Some(Value::Obj(o)) = args.first() {
+                if let ObjData::FileInfo { path: ref p, .. } = *o.lock().unwrap() {
+                    fs::metadata(p).and_then(|m| m.modified()).map(system_time_to_ticks).unwrap_or(0)
+                } else { 0 }
+            } else { 0 };
+            Ok(Some(Value::date_k(ticks, crate::datetime::UTC)))
+        }
+        ("System.IO.FileInfo", "get_Length") => {
+            let len = if let Some(Value::Obj(o)) = args.first() {
+                if let ObjData::FileInfo { path: ref p, .. } = *o.lock().unwrap() {
+                    fs::metadata(p).map(|m| m.len() as i64).unwrap_or(0)
+                } else { 0 }
+            } else { 0 };
+            Ok(Some(Value::I8(len)))
         }
         ("System.IO.FileSystemInfo", "get_Name")
         | ("System.IO.FileInfo", "get_Name")
@@ -1205,7 +1224,7 @@ pub fn dispatch_external(
                     Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
                 } else { String::new() }
             } else { String::new() };
-            Ok(Some(Value::Str(name)))
+            Ok(Some(Value::str(name)))
         }
         ("System.StringComparer", "get_OrdinalIgnoreCase")
         | ("System.StringComparer", "get_Ordinal")
@@ -1279,7 +1298,7 @@ pub fn dispatch_external(
             let p = if let Some(Value::Obj(o)) = args.first() {
                 if let ObjData::FileInfo { path: ref p, .. } = *o.lock().unwrap() { p.clone() } else { String::new() }
             } else { String::new() };
-            Ok(Some(Value::Str(p)))
+            Ok(Some(Value::str(p)))
         }
         ("System.Array", "IndexOf") => {
             let needle = args.get(1).map(|v| v.to_display_string()).unwrap_or_default();
@@ -1317,26 +1336,44 @@ pub fn dispatch_external(
         }
         ("System.Security.Cryptography.HashAlgorithmName", "get_SHA256") => Ok(Some(Value::Str("SHA256".into()))),
         ("System.Security.Cryptography.Rfc2898DeriveBytes", ".ctor") => {
-            let password = args.get(1).map(|v| v.to_display_string().into_bytes()).unwrap_or_default();
-            let salt = extract_byte_array(args.get(2));
+            // (password as text or bytes, salt or its size[, iterations[, hash]]). The hash is SHA1 unless given.
+            let password = match args.get(1) { Some(v) if !v.is_str() => extract_byte_array(Some(v)), v => v.map(|v| v.to_display_string().into_bytes()).unwrap_or_default() };
+            let salt = match args.get(2) { Some(Value::I4(n)) => (0..*n).map(|_| rand::random::<u8>()).collect(), v => extract_byte_array(v) };
             let iterations = args.get(3).map(|v| v.as_i32().max(1) as u32).unwrap_or(1000);
-            Ok(Some(Value::obj(ObjData::Pbkdf2 { password, salt, iterations })))
+            let hash = args.get(4).map(|h| if h.is_managed() { h.gs("Name") } else { h.to_display_string() }).unwrap_or_else(|| "SHA1".into());
+            Ok(Some(Value::obj(ObjData::Pbkdf2 { password: Box::new(password), salt: Box::new(salt), iterations, hash: Box::new(hash), used: 0 })))
+        }
+        ("System.Security.Cryptography.Rfc2898DeriveBytes", "get_Salt") => {
+            let salt = match args.first() { Some(Value::Obj(o)) => match &*o.lock().unwrap() { ObjData::Pbkdf2 { salt, .. } => salt.to_vec(), _ => vec![] }, _ => vec![] };
+            Ok(Some(crate::io::array(&salt)))
+        }
+        ("System.Security.Cryptography.Rfc2898DeriveBytes", "Dispose" | "Reset") => {
+            if let Some(Value::Obj(o)) = args.first() { if let ObjData::Pbkdf2 { used, .. } = &mut *o.lock().unwrap() { *used = 0; } }
+            Ok(None)
         }
         ("System.Security.Cryptography.Rfc2898DeriveBytes", "GetBytes")
         | ("System.Security.Cryptography.DeriveBytes", "GetBytes") => {
             let len = args.get(1).map(|v| v.as_i32().max(0) as usize).unwrap_or(32);
             let mut out = vec![0u8; len];
             if let Some(Value::Obj(o)) = args.first() {
-                if let ObjData::Pbkdf2 { ref password, ref salt, iterations } = *o.lock().unwrap() {
-                    pbkdf2::pbkdf2::<Hmac<Sha256>>(password, salt, iterations, &mut out)
-                        .map_err(|e| format!("PBKDF2 error: {}", e))?;
+                if let ObjData::Pbkdf2 { password, salt, iterations, hash, used } = &mut *o.lock().unwrap() {
+                    // Every call continues where the last one ended.
+                    let mut all = vec![0u8; *used + len];
+                    match hash.to_ascii_uppercase().as_str() {
+                        "SHA256" => pbkdf2::pbkdf2::<Hmac<Sha256>>(password, salt, *iterations, &mut all),
+                        "SHA384" => pbkdf2::pbkdf2::<Hmac<sha2::Sha384>>(password, salt, *iterations, &mut all),
+                        "SHA512" => pbkdf2::pbkdf2::<Hmac<sha2::Sha512>>(password, salt, *iterations, &mut all),
+                        _ => pbkdf2::pbkdf2::<Hmac<sha1::Sha1>>(password, salt, *iterations, &mut all),
+                    }.map_err(|e| format!("PBKDF2 error: {}", e))?;
+                    out = all.split_off(*used);
+                    *used += len;
                 }
             }
             let items: Vec<Value> = out.into_iter().map(|b| Value::I4(b as i32)).collect();
             Ok(Some(Value::obj(ObjData::Array { elem_type: "System.Byte".into(), items })))
         }
         ("System.Convert", "ToBase64String") => {
-            Ok(Some(Value::Str(base64::engine::general_purpose::STANDARD.encode(extract_byte_array(args.first())))))
+            Ok(Some(Value::str(base64::engine::general_purpose::STANDARD.encode(extract_byte_array(args.first())))))
         }
         ("System.Convert", "FromBase64String") => {
             let bytes = base64::engine::general_purpose::STANDARD.decode(args[0].to_display_string().trim()).unwrap_or_default();
@@ -1345,7 +1382,7 @@ pub fn dispatch_external(
         }
         ("System.BitConverter", "ToString") => {
             let parts: Vec<String> = extract_byte_array(args.first()).iter().map(|b| format!("{:02X}", b)).collect();
-            Ok(Some(Value::Str(parts.join("-"))))
+            Ok(Some(Value::str(parts.join("-"))))
         }
 
         // ---- Newtonsoft.Json ----
@@ -1354,7 +1391,7 @@ pub fn dispatch_external(
             let pretty = args.get(1).map(|v| v.as_i32() == 1).unwrap_or(false);
             let s = if pretty { serde_json::to_string_pretty(&j) } else { serde_json::to_string(&j) }
                 .unwrap_or_else(|_| "null".into());
-            Ok(Some(Value::Str(s)))
+            Ok(Some(Value::str(s)))
         }
         ("Newtonsoft.Json.JsonConvert", "DeserializeObject") => {
             let parsed: serde_json::Value = serde_json::from_str(&args.first().map(|v| v.to_display_string()).unwrap_or_default())
@@ -1362,7 +1399,7 @@ pub fn dispatch_external(
             Ok(Some(json_to_managed_object("System.Object", &parsed)))
         }
         ("Newtonsoft.Json.JsonSerializerSettings", ".ctor") => {
-            Ok(Some(Value::obj(ObjData::Managed { type_name: "Newtonsoft.Json.JsonSerializerSettings".into(), fields: HashMap::new() })))
+            Ok(Some(Value::obj(ObjData::Managed { type_name: "Newtonsoft.Json.JsonSerializerSettings".into(), targs: Default::default(), fields: Default::default() })))
         }
         ("Newtonsoft.Json.JsonSerializerSettings", "set_StringEscapeHandling") => Ok(None),
         ("Newtonsoft.Json.Linq.JObject", "Parse") => {
@@ -1393,9 +1430,9 @@ pub fn dispatch_external(
             if let Some(Value::Obj(o)) = args.first() {
                 if let ObjData::Json(ref j) = *o.lock().unwrap() {
                     return Ok(Some(match j {
-                        serde_json::Value::String(s) => Value::Str(s.clone()),
+                        serde_json::Value::String(s) => Value::str(s.clone()),
                         serde_json::Value::Null => Value::Null,
-                        other => Value::Str(other.to_string()),
+                        other => Value::str(other.to_string()),
                     }));
                 }
             }
@@ -1420,7 +1457,7 @@ pub fn dispatch_external(
                     fields.get("Text").map(|v| v.to_display_string()).unwrap_or_default()
                 } else { String::new() }
             } else { String::new() };
-            Ok(Some(Value::Str(txt)))
+            Ok(Some(Value::str(txt)))
         }
         ("System.Web.UI.WebControls.TextBox", "set_Text")
         | ("System.Web.UI.WebControls.Label", "set_Text")
@@ -1428,7 +1465,7 @@ pub fn dispatch_external(
             let txt = args.get(1).map(|v| v.to_display_string()).unwrap_or_default();
             if let Some(Value::Obj(o)) = args.first() {
                 if let ObjData::Managed { ref mut fields, .. } = *o.lock().unwrap() {
-                    fields.insert("Text".into(), Value::Str(txt));
+                    fields.insert("Text", Value::str(txt));
                 }
             }
             Ok(None)
@@ -1442,11 +1479,11 @@ pub fn dispatch_external(
             for seg in rel.split(|c| c == '/' || c == '\\') {
                 if !seg.is_empty() && seg != "." { p.push(seg); }
             }
-            Ok(Some(Value::Str(p.to_string_lossy().into_owned())))
+            Ok(Some(Value::str(p.to_string_lossy().into_owned())))
         }
         ("System.Web.HttpUtility", "HtmlEncode") | ("System.Web.HttpUtility", "HtmlAttributeEncode") => {
             let s = args.first().map(|v| v.to_display_string()).unwrap_or_default();
-            Ok(Some(Value::Str(utility::html_encode(&s))))
+            Ok(Some(Value::str(utility::html_encode(&s))))
         }
         ("System.Web.HttpUtility", "HtmlDecode") => {
             let s = args.first().map(|v| v.to_display_string()).unwrap_or_default();
@@ -1458,7 +1495,7 @@ pub fn dispatch_external(
                 .replace("&gt;", ">")
                 .replace("&nbsp;", "\u{00A0}")
                 .replace("&amp;", "&");
-            Ok(Some(Value::Str(decoded)))
+            Ok(Some(Value::str(decoded)))
         }
         ("System.Web.HttpUtility", "UrlEncode") | ("System.Uri", "EscapeDataString") => {
             let s = args.first().map(|v| v.to_display_string()).unwrap_or_default();
@@ -1470,7 +1507,7 @@ pub fn dispatch_external(
                     out.push_str(&format!("%{:02X}", b));
                 }
             }
-            Ok(Some(Value::Str(out)))
+            Ok(Some(Value::str(out)))
         }
         ("System.Web.HttpContext", "get_Current") => Ok(Some(Value::obj(ObjData::HttpContextMarker))),
         ("System.Web.HttpContext", "get_Request") | ("System.Web.HttpApplication", "get_Request") => {
@@ -1507,15 +1544,15 @@ pub fn dispatch_external(
         // HttpRequest -> rusthttp::ambient
         ("System.Web.HttpRequest", "get_Path") => {
             let p = ambient::with(|ctx| ctx.request.path());
-            Ok(Some(Value::Str(p)))
+            Ok(Some(Value::str(p)))
         }
         ("System.Web.HttpRequest", "get_HttpMethod") => {
             let m = ambient::with(|ctx| ctx.request.http_method().to_string());
-            Ok(Some(Value::Str(m)))
+            Ok(Some(Value::str(m)))
         }
         ("System.Web.HttpRequest", "get_UserHostAddress") => {
             let ip = ambient::with(|ctx| ctx.request.user_host_address());
-            Ok(Some(Value::Str(ip)))
+            Ok(Some(Value::str(ip)))
         }
         ("System.Web.HttpRequest", "get_Headers") => {
             Ok(Some(Value::obj(ObjData::NameValueMarker(NameValueKind::Headers))))
@@ -1543,7 +1580,7 @@ pub fn dispatch_external(
                 Some(NameValueKind::QueryString) => ambient::with(|ctx| ctx.request.query_string().get(&key).map(|s| s.to_string())),
                 None => None,
             };
-            Ok(Some(val.map(Value::Str).unwrap_or(Value::Null)))
+            Ok(Some(val.map(Value::str).unwrap_or(Value::Null)))
         }
         ("System.Web.HttpRequest", "get_Url") => {
             let u = ambient::with(|ctx| {
@@ -1566,7 +1603,7 @@ pub fn dispatch_external(
         ("System.Web.HttpRequest", "get_Item") => {
             let key = args.get(1).map(|v| v.to_display_string()).unwrap_or_default();
             let val = ambient::with(|ctx| ctx.request.item(&key).map(|s| s.to_string()));
-            Ok(Some(val.map(Value::Str).unwrap_or(Value::Null)))
+            Ok(Some(val.map(Value::str).unwrap_or(Value::Null)))
         }
 
         // Cookies -> rusthttp
@@ -1574,28 +1611,20 @@ pub fn dispatch_external(
             let key = args.get(1).map(|v| v.to_display_string()).unwrap_or_default();
             let val = ambient::with(|ctx| ctx.request.cookies().get(&key).map(|s| s.to_string()));
             if let Some(v) = val {
-                Ok(Some(Value::obj(ObjData::HttpCookie {
-                    name: key,
-                    value: v,
-                    path: "/".into(),
-                    http_only: false,
-                    secure: false,
-                    same_site: 0,
-                    expires_ticks: None,
-                })))
+                Ok(Some(Value::cookie(key, v, false, false, 0, None)))
             } else {
                 Ok(Some(Value::Null))
             }
         }
         ("System.Web.HttpCookieCollection", "Add") => {
             if let Some(Value::Obj(ck)) = args.get(1) {
-                if let ObjData::HttpCookie { ref name, ref value, ref path, http_only, secure, same_site, expires_ticks } = *ck.lock().unwrap() {
-                    let mut c = HttpCookie::new(name.clone(), value.clone())
-                        .with_path(path.clone())
+                if let ObjData::HttpCookie { ref name, ref value, ref path, http_only, secure, same_site, ref expires_ticks } = *ck.lock().unwrap() {
+                    let mut c = HttpCookie::new(name.to_string(), value.to_string())
+                        .with_path(path.to_string())
                         .with_http_only(http_only)
                         .with_secure(secure);
                     if let Some(t) = expires_ticks {
-                        c = c.with_expires(ticks_to_system_time(t));
+                        c = c.with_expires(ticks_to_system_time(**t));
                     }
                     c = match same_site {
                         1 => c.with_same_site(SameSite::Lax),
@@ -1610,20 +1639,14 @@ pub fn dispatch_external(
         ("System.Web.HttpCookie", ".ctor") => {
             let name = args.get(1).map(|v| v.to_display_string()).unwrap_or_default();
             let value = args.get(2).map(|v| v.to_display_string()).unwrap_or_default();
-            Ok(Some(Value::obj(ObjData::HttpCookie {
-                name,
-                value,
-                path: "/".into(),
-                http_only: false,
-                secure: false,
-                same_site: 0,
-                expires_ticks: None,
-            })))
+            let http_only = crate::webforms::services::flag(vm, "system.web/httpCookies", "httpOnlyCookies");
+            let secure = crate::webforms::services::flag(vm, "system.web/httpCookies", "requireSSL");
+            Ok(Some(Value::cookie(name, value, http_only, secure, 0, None)))
         }
         ("System.Web.HttpCookie", "get_Value") => {
             if let Some(Value::Obj(o)) = args.first() {
                 if let ObjData::HttpCookie { ref value, .. } = *o.lock().unwrap() {
-                    return Ok(Some(Value::Str(value.clone())));
+                    return Ok(Some(Value::str(value.as_str())));
                 }
             }
             Ok(Some(Value::Null))
@@ -1639,7 +1662,7 @@ pub fn dispatch_external(
         ("System.Web.HttpCookie", "set_Path") => {
             if let Some(Value::Obj(o)) = args.first() {
                 if let ObjData::HttpCookie { ref mut path, .. } = *o.lock().unwrap() {
-                    *path = args.get(1).map(|v| v.to_display_string()).unwrap_or_default();
+                    **path = args.get(1).map(|v| v.to_display_string()).unwrap_or_default();
                 }
             }
             Ok(None)
@@ -1663,7 +1686,7 @@ pub fn dispatch_external(
         ("System.Web.HttpCookie", "set_Expires") => {
             if let Some(Value::Obj(o)) = args.first() {
                 if let ObjData::HttpCookie { ref mut expires_ticks, .. } = *o.lock().unwrap() {
-                    *expires_ticks = args.get(1).map(extract_ticks);
+                    *expires_ticks = args.get(1).and_then(|v| v.utc_ticks()).map(Box::new);
                 }
             }
             Ok(None)
@@ -1725,88 +1748,6 @@ pub fn dispatch_external(
         ("System.Web.HttpResponse", "get_Cache") => Ok(Some(Value::obj(ObjData::HttpCacheMarker))),
         ("System.Web.HttpCachePolicy", "SetCacheability") | ("System.Web.HttpCachePolicy", "SetMaxAge") => Ok(None),
 
-        // ---- FileInfo ----
-        ("System.IO.FileInfo", ".ctor") => {
-            let p = args.get(1).map(|v| v.to_display_string()).unwrap_or_default();
-            Ok(Some(Value::obj(ObjData::FileInfo { path: p, is_dir: false })))
-        }
-        ("System.IO.FileInfo", "get_Length") => {
-            let len = if let Some(Value::Obj(o)) = args.first() {
-                if let ObjData::FileInfo { path: ref p, .. } = *o.lock().unwrap() {
-                    fs::metadata(p).map(|m| m.len() as i64).unwrap_or(0)
-                } else { 0 }
-            } else { 0 };
-            Ok(Some(Value::I8(len)))
-        }
-        ("System.IO.FileSystemInfo", "get_LastWriteTimeUtc")
-        | ("System.IO.FileInfo", "get_LastWriteTimeUtc") => {
-            let ticks = if let Some(Value::Obj(o)) = args.first() {
-                if let ObjData::FileInfo { path: ref p, .. } = *o.lock().unwrap() {
-                    fs::metadata(p).and_then(|m| m.modified()).map(system_time_to_ticks).unwrap_or(0)
-                } else { 0 }
-            } else { 0 };
-            Ok(Some(Value::obj(ObjData::DateTime(ticks))))
-        }
-
-        // ---- System.Uri ----
-        ("System.Uri", "get_Host") => {
-            let u = args.first().map(|v| v.to_display_string()).unwrap_or_default();
-            let after_scheme = u.split("://").nth(1).unwrap_or(&u);
-            let authority = after_scheme.split('/').next().unwrap_or("localhost");
-            let host = authority.split(':').next().unwrap_or("localhost").to_string();
-            Ok(Some(Value::Str(host)))
-        }
-        ("System.Uri", "get_Scheme") => {
-            let u = args.first().map(|v| v.to_display_string()).unwrap_or_default();
-            let scheme = u.split("://").next().unwrap_or("http").to_string();
-            Ok(Some(Value::Str(scheme)))
-        }
-        ("System.Uri", "get_Port") => {
-            let u = args.first().map(|v| v.to_display_string()).unwrap_or_default();
-            let after_scheme = u.split("://").nth(1).unwrap_or(&u);
-            let authority = after_scheme.split('/').next().unwrap_or("");
-            let port = authority.split(':').nth(1).and_then(|p| p.parse::<i32>().ok()).unwrap_or(80);
-            Ok(Some(Value::I4(port)))
-        }
-        ("System.Uri", "get_IsDefaultPort") => {
-            let u = args.first().map(|v| v.to_display_string()).unwrap_or_default();
-            let after_scheme = u.split("://").nth(1).unwrap_or(&u);
-            let authority = after_scheme.split('/').next().unwrap_or("");
-            let is_def = !authority.contains(':');
-            Ok(Some(Value::I4(if is_def { 1 } else { 0 })))
-        }
-        ("System.Uri", "get_Query") => {
-            let u = args.first().map(|v| v.to_display_string()).unwrap_or_default();
-            let q = match u.find('?') {
-                Some(i) => u[i..].to_string(),
-                None => String::new(),
-            };
-            Ok(Some(Value::Str(q)))
-        }
-        ("System.Uri", "get_AbsolutePath") => {
-            let u = args.first().map(|v| v.to_display_string()).unwrap_or_default();
-            let after_scheme = u.split("://").nth(1).unwrap_or(&u);
-            let path_q = match after_scheme.find('/') {
-                Some(i) => &after_scheme[i..],
-                None => "/",
-            };
-            let path = path_q.split('?').next().unwrap_or("/");
-            Ok(Some(Value::Str(path.to_string())))
-        }
-        ("System.Uri", "get_PathAndQuery") => {
-            let u = args.first().map(|v| v.to_display_string()).unwrap_or_default();
-            let after_scheme = u.split("://").nth(1).unwrap_or(&u);
-            let path_q = match after_scheme.find('/') {
-                Some(i) => &after_scheme[i..],
-                None => "/",
-            };
-            Ok(Some(Value::Str(path_q.to_string())))
-        }
-        ("System.Uri", "get_AbsoluteUri") => {
-            let u = args.first().map(|v| v.to_display_string()).unwrap_or_default();
-            Ok(Some(Value::Str(u)))
-        }
-
         _ => Err(format!("Unimplemented external method: {}::{}", class_name, method_name)),
     }
 }
@@ -1837,7 +1778,7 @@ fn extract_byte_array(v: Option<&Value>) -> Vec<u8> {
 fn extract_ticks(v: &Value) -> i64 {
     if let Value::Obj(o) = v {
         match *o.lock().unwrap() {
-            ObjData::DateTime(t) | ObjData::TimeSpan(t) => return t,
+            ObjData::DateTime(t, _) | ObjData::TimeSpan(t) => return t,
             _ => {}
         }
     }

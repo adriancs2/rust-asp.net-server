@@ -10,7 +10,7 @@ use crate::value::{ObjData, OrdMap, Value};
 use crate::vm::{throw, Vm};
 
 pub fn dictionary() -> Value {
-    Value::obj(ObjData::Map(OrdMap { ignore_case: true, untyped: true, ..Default::default() }))
+    Value::obj(ObjData::Map(Box::new(OrdMap { ignore_case: true, untyped: true, ..Default::default() })))
 }
 
 pub struct Select {
@@ -43,7 +43,7 @@ fn type_code(n: i32) -> Option<&'static str> {
 
 /// Parameter.GetValue
 fn parameter(vm: &mut Vm, ds: &Value, p: &Value) -> R<Value> {
-    let text = |t: Option<String>| t.map(Value::Str).unwrap_or(Value::Null);
+    let text = |t: Option<String>| t.map(Value::str).unwrap_or(Value::Null);
     let mut v = match short(p).as_str() {
         "ControlParameter" => {
             let id = p.gs("ControlID");
@@ -245,7 +245,7 @@ fn sql_select(vm: &mut Vm, ds: &Value, s: &Select) -> R<Rows> {
                     rusqlite::types::ValueRef::Null => Value::Null,
                     rusqlite::types::ValueRef::Integer(v) => Value::I8(v),
                     rusqlite::types::ValueRef::Real(v) => Value::R8(v),
-                    rusqlite::types::ValueRef::Text(b) | rusqlite::types::ValueRef::Blob(b) => Value::Str(String::from_utf8_lossy(b).into_owned()),
+                    rusqlite::types::ValueRef::Text(b) | rusqlite::types::ValueRef::Blob(b) => Value::str(String::from_utf8_lossy(b).into_owned()),
                 });
             }
             bcl::add_row(&t, vals);
@@ -290,7 +290,7 @@ fn linq_select(vm: &mut Vm, ds: &Value, s: &Select) -> R<Rows> {
         let vars: Vec<(String, Value)> = given.into_iter().map(|(k, v)| (format!("__p_{}", k), v)).collect();
         let mut kept = Vec::new();
         for i in items {
-            let mut scope = super::expr::Scope { this: i.clone(), container: Value::Null, vars: vars.clone() };
+            let mut scope = super::expr::Scope { this: i.clone(), container: Value::Null, vars: vars.clone(), ..Default::default() };
             if vm.eval(&e, &mut scope)?.as_bool() { kept.push(i); }
         }
         items = kept;
@@ -376,7 +376,7 @@ pub fn select(vm: &mut Vm, ds: &Value, s: &Select) -> R<Rows> {
     if ds.has("LastParameters") {
         let now = parameter_text(vm, ds)?;
         if ds.gs("LastParameters") != now {
-            tree::set_tracked(ds, "LastParameters", Value::Str(now));
+            tree::set_tracked(ds, "LastParameters", Value::str(now));
             ds.setf("$$paramsChanged", Value::Bool(true));
         }
     }
@@ -450,7 +450,7 @@ pub fn change(vm: &mut Vm, ds: &Value, op: &str, keys: &Value, values: &Value, o
                 let ty_only = raw_ty.split(',').next().unwrap_or("").trim();
                 let m = vm.find_method(ty_only, &ds.gs(&format!("{}Method", op)));
                 let name = m.and_then(|(a, m)| vm.assemblies[a].method_defs[m].param_names.first().cloned()).unwrap_or_default();
-                vec![(name, item)]
+                vec![(name.to_string(), item)]
             };
             for (k, v) in &call { input.map(|m| m.set(Value::str(k.as_str()), v.clone())); }
             let e = args("System.Web.UI.WebControls.ObjectDataSourceMethodEventArgs", &[("InputParameters", input)]);
@@ -481,7 +481,7 @@ pub fn update_parameters(vm: &mut Vm, page: &Value) -> R<()> {
         let now = parameter_text(vm, &ds)?;
         if now.is_empty() { continue; }
         if ds.has("LastParameters") && ds.gs("LastParameters") != now { changed(vm, &ds); }
-        tree::set_tracked(&ds, "LastParameters", Value::Str(now));
+        tree::set_tracked(&ds, "LastParameters", Value::str(now));
     }
     Ok(())
 }

@@ -1,8 +1,10 @@
 #![allow(dead_code)]
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
+
+use crate::text::{Name, NameMap};
 
 #[derive(Debug, Clone)]
 pub struct Section {
@@ -15,39 +17,32 @@ pub struct Section {
 #[derive(Debug, Clone)]
 pub struct TypeRef {
     pub resolution_scope: u32,
-    pub name: String,
-    pub namespace: String,
-    pub full_name: String,
-    pub assembly_name: String,
-}
-
-impl TypeRef {
-    pub fn full_name(&self) -> String {
-        self.full_name.clone()
-    }
+    pub name: Name,
+    pub full_name: Name,
+    pub assembly_name: Name,
 }
 
 #[derive(Debug, Clone)]
 pub struct TypeDef {
     pub index: usize, // 1-based
     pub flags: u32,
-    pub name: String,
-    pub namespace: String,
+    pub name: Name,
+    pub namespace: Name,
     pub extends: u32,
     pub field_list: usize,
     pub method_list: usize,
     pub field_end: usize,
     pub method_end: usize,
-    pub full_name: String,
+    pub full_name: Name,
 }
 
 #[derive(Debug, Clone)]
 pub struct FieldDef {
     pub index: usize, // 1-based
     pub flags: u32,
-    pub name: String,
-    pub owner_type: String,
-    pub type_name: String,
+    pub name: Name,
+    pub owner_type: Name,
+    pub type_name: Name,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -56,8 +51,8 @@ pub struct MethodSig {
     pub generic_param_count: usize,
     pub param_count: usize,
     pub returns_void: bool,
-    pub ret_type: String,
-    pub param_types: Vec<String>,
+    pub ret_type: Name,
+    pub param_types: Vec<Name>,
 }
 
 #[derive(Debug, Clone)]
@@ -75,7 +70,7 @@ pub struct MethodBody {
     pub max_stack: usize,
     pub code: Vec<u8>,
     pub local_count: usize,
-    pub local_types: Vec<String>,
+    pub local_types: Vec<Name>,
     pub eh_clauses: Vec<EhClause>,
 }
 
@@ -84,20 +79,52 @@ pub struct MethodDef {
     pub index: usize, // 1-based
     pub rva: u32,
     pub flags: u16,
-    pub name: String,
-    pub owner_type: String,
-    pub param_names: Vec<String>,
+    pub name: Name,
+    pub owner_type: Name,
+    pub param_names: Vec<Name>,
+    /// Sequence number, flags and row of the Param table (0 is the return value)
+    pub param_rows: Vec<(u16, u16, usize)>,
     pub sig: MethodSig,
-    pub body: Option<Arc<MethodBody>>,
+    /// Where the IL is in the file, or 0
+    body_at: usize,
+    source: Arc<Source>,
+}
+
+impl MethodDef {
+    pub fn has_body(&self) -> bool { self.body_at != 0 }
+    /// Reads the IL. Most methods of a library never run, so nobody does it in advance.
+    pub fn body(&self) -> Option<Arc<MethodBody>> {
+        let s = &self.source;
+        if self.body_at == 0 { return None; }
+        parse_method_body(&s.data, self.body_at, &s.local_sigs, &|coded| s.type_name(coded)).map(Arc::new)
+    }
+}
+
+/// What reading a method body needs from its assembly.
+pub struct Source {
+    pub data: Vec<u8>,
+    /// Position and length of the StandAloneSig blobs
+    local_sigs: Vec<(usize, usize)>,
+    types: Vec<Name>,
+    refs: Vec<Name>,
+}
+
+impl std::fmt::Debug for Source { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "{} bytes", self.data.len()) } }
+
+impl Source {
+    fn type_name(&self, coded: u32) -> Name {
+        let row = (coded >> 2) as usize;
+        match coded & 3 { 0 => &self.types, 1 => &self.refs, _ => return Name::default() }.get(row.wrapping_sub(1)).copied().unwrap_or_default()
+    }
 }
 
 #[derive(Debug, Clone)]
 pub struct MemberRef {
     pub class_coded: u32,
-    pub class_name: String,
-    pub class_assembly: String,
-    pub class_args: Vec<String>, // generic arguments of the declaring type
-    pub name: String,
+    pub class_name: Name,
+    pub class_assembly: Name,
+    pub class_args: Vec<Name>, // generic arguments of the declaring type
+    pub name: Name,
     pub is_field: bool,
     pub sig: MethodSig,
 }
@@ -105,33 +132,39 @@ pub struct MemberRef {
 #[derive(Debug, Clone)]
 pub struct MethodSpec {
     pub method_token: u32,
-    pub type_args: Vec<String>,
+    pub type_args: Vec<Name>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Assembly {
     pub name: String,
-    pub data: Vec<u8>,
-    pub sections: Vec<Section>,
-    pub strings_heap: Vec<u8>,
-    pub us_heap: Vec<u8>,
-    pub blob_heap: Vec<u8>,
-    pub assembly_refs: Vec<String>,  // 0-based (row i+1)
+    pub source: Arc<Source>,
+    /// The heap of string literals: position and length in the file
+    us_heap: (usize, usize),
+    pub assembly_refs: Vec<Name>,  // 0-based (row i+1)
     pub type_refs: Vec<TypeRef>,     // 0-based (row i+1)
     pub type_defs: Vec<TypeDef>,     // 0-based (row i+1)
     pub field_defs: Vec<FieldDef>,   // 0-based (row i+1)
     pub method_defs: Vec<Arc<MethodDef>>, // 0-based (row i+1)
     pub member_refs: Vec<Arc<MemberRef>>, // 0-based (row i+1)
     pub method_specs: Vec<MethodSpec>,
-    pub type_specs: Vec<String>,
-    pub type_spec_assemblies: Vec<String>,
-    pub type_spec_args: Vec<Vec<String>>,
-    pub interfaces: HashMap<String, Vec<String>>,
+    pub type_specs: Vec<Name>,
+    pub type_spec_assemblies: Vec<Name>,
+    pub type_spec_args: Vec<Vec<Name>>,
+    pub interfaces: NameMap<Vec<Name>>,
+    /// The generic interfaces of each type, with their arguments
+    pub generic_interfaces: NameMap<Vec<Name>>,
     pub field_data: HashMap<usize, usize>, // 0-based field index -> file offset (FieldRVA)
+    /// Constants by coded parent (field, parameter or property): element type and bytes
+    pub literals: HashMap<u32, (u8, Vec<u8>)>,
+    /// Embedded resources: name, offset in the file, length
+    pub resources: Vec<(String, usize, usize)>,
     pub constants: HashMap<usize, i64>,    // 0-based field index -> integral literal (enum members)
-    pub custom_attrs: Vec<(u32, String, Vec<u8>)>, // parent coded token, attribute type, value blob
-    pub properties: Vec<(String, String)>, // declaring type, property name in declaration order
-    pub type_by_name: HashMap<String, usize>, // full_name -> 0-based index in type_defs
+    pub custom_attrs: Vec<(u32, Name, Vec<u8>, Vec<Name>)>, // parent coded token, attribute type, value blob, constructor parameters
+    /// Rows of `custom_attrs` by parent
+    pub attrs_of: HashMap<u32, Vec<usize>>,
+    pub properties: Vec<(Name, Name)>, // declaring type, property name in declaration order
+    pub type_by_name: NameMap<usize>, // full_name -> 0-based index in type_defs
 }
 
 fn read_u16(buf: &[u8], off: usize) -> u16 {
@@ -173,15 +206,15 @@ pub fn read_compressed_uint(buf: &[u8], pos: &mut usize) -> usize {
     }
 }
 
-fn read_cstr(heap: &[u8], idx: usize) -> String {
+fn read_cstr(heap: &[u8], idx: usize) -> Name {
     if idx >= heap.len() {
-        return String::new();
+        return Name::default();
     }
     let mut end = idx;
     while end < heap.len() && heap[end] != 0 {
         end += 1;
     }
-    String::from_utf8_lossy(&heap[idx..end]).into_owned()
+    Name::new(&String::from_utf8_lossy(&heap[idx..end]))
 }
 
 fn read_blob<'a>(heap: &'a [u8], idx: usize) -> &'a [u8] {
@@ -251,9 +284,9 @@ fn parse_method_sig(blob: &[u8]) -> (bool, MethodSig) {
 }
 
 /// Decodes one type signature (ECMA-335 II.23.2.12) into a readable name such as `System.Int32` or `X[]`.
-fn decode_type(blob: &[u8], p: &mut usize, name_of: &dyn Fn(u32) -> String) -> String {
+fn decode_type(blob: &[u8], p: &mut usize, name_of: &dyn Fn(u32) -> Name) -> Name {
     if *p >= blob.len() {
-        return String::new();
+        return Name::default();
     }
     let et = blob[*p];
     *p += 1;
@@ -280,16 +313,16 @@ fn decode_type(blob: &[u8], p: &mut usize, name_of: &dyn Fn(u32) -> String) -> S
     if !simple.is_empty() {
         return simple.into();
     }
-    match et {
+    Name::from(match et {
         0x10 => format!("{}&", decode_type(blob, p, name_of)),
         0x0F => format!("{}*", decode_type(blob, p, name_of)),
         0x1D => format!("{}[]", decode_type(blob, p, name_of)),
-        0x45 => decode_type(blob, p, name_of),
+        0x45 => return decode_type(blob, p, name_of),
         0x1F | 0x20 => {
             let _ = read_compressed_uint(blob, p);
-            decode_type(blob, p, name_of)
+            return decode_type(blob, p, name_of);
         }
-        0x11 | 0x12 => name_of(read_compressed_uint(blob, p) as u32),
+        0x11 | 0x12 => return name_of(read_compressed_uint(blob, p) as u32),
         0x13 => format!("!{}", read_compressed_uint(blob, p)),
         0x1E => format!("!!{}", read_compressed_uint(blob, p)),
         0x14 => {
@@ -308,15 +341,15 @@ fn decode_type(blob: &[u8], p: &mut usize, name_of: &dyn Fn(u32) -> String) -> S
             *p += 1;
             let base = name_of(read_compressed_uint(blob, p) as u32);
             let n = read_compressed_uint(blob, p);
-            let args: Vec<String> = (0..n).map(|_| decode_type(blob, p, name_of)).collect();
+            let args: Vec<&str> = (0..n).map(|_| decode_type(blob, p, name_of).as_str()).collect();
             format!("{}<{}>", base, args.join(","))
         }
         _ => String::new(),
-    }
+    })
 }
 
 /// Fills in the return and parameter type names of a method signature.
-fn decode_sig_types(blob: &[u8], sig: &mut MethodSig, name_of: &dyn Fn(u32) -> String) {
+fn decode_sig_types(blob: &[u8], sig: &mut MethodSig, name_of: &dyn Fn(u32) -> Name) {
     if blob.is_empty() || (blob[0] & 0x0F) == 0x06 {
         return;
     }
@@ -329,10 +362,39 @@ fn decode_sig_types(blob: &[u8], sig: &mut MethodSig, name_of: &dyn Fn(u32) -> S
     sig.param_types = (0..sig.param_count).map(|_| decode_type(blob, &mut p, name_of)).collect();
 }
 
-/// Position of the generic argument list. Compiler-generated names such as `<>f__AnonymousType0` also start with '<'.
+/// Position of the trailing generic argument list (`<...>`), ignoring compiler-generated names like
+/// `<>f__AnonymousType0` or `LogValues`1+<GetEnumerator>d__10`.
 fn args_start(name: &str) -> Option<usize> {
-    let tick = name.find('`')?;
-    name[tick..].find('<').map(|i| i + tick)
+    if !name.ends_with('>') {
+        return None;
+    }
+    let mut depth = 0usize;
+    for (i, c) in name.char_indices().rev() {
+        match c {
+            '>' => depth += 1,
+            '<' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The anonymous types of every assembly have the same names, `<>f__AnonymousType0`2`. No other assembly can refer to
+/// them, so a number of the assembly keeps them apart.
+fn own_name(name: Name, serial: usize) -> Name {
+    let Some(rest) = name.strip_prefix("<>f__AnonymousType") else { return name };
+    let (n, arity) = rest.split_once('`').unwrap_or((rest, ""));
+    Name::from(if arity.is_empty() { format!("<>f__AnonymousType{}_{}", n, serial) } else { format!("<>f__AnonymousType{}_{}`{}", n, serial, arity) })
+}
+
+/// `[A, B]` -> `A,B`
+pub fn join(names: &[Name]) -> String {
+    names.iter().map(|n| n.as_str()).collect::<Vec<_>>().join(",")
 }
 
 /// `List`1<System.Int32>` -> `List`1`
@@ -341,6 +403,15 @@ pub fn strip_args(name: &str) -> &str {
 }
 
 /// `A<B<C>,D>` -> ["B<C>", "D"]
+/// C# names an explicit interface method `N.IEnumerable<T>.GetEnumerator`; calls name the interface `N.IEnumerable`1`.
+fn explicit_name(name: Name) -> Name {
+    let Some(dot) = name.rfind('.') else { return name };
+    let owner = &name[..dot];
+    let Some(open) = owner.find('<').filter(|i| *i > 0 && owner.ends_with('>')) else { return name };
+    let args = generic_args(&format!("{}`0{}", &owner[..open], &owner[open..])).len();
+    Name::from(format!("{}`{}{}", &owner[..open], args, &name[dot..]))
+}
+
 pub fn generic_args(name: &str) -> Vec<String> {
     let Some(start) = args_start(name) else { return Vec::new() };
     let inner = &name[start + 1..name.rfind('>').unwrap_or(name.len())];
@@ -370,6 +441,8 @@ fn parse_locals_count(blob: &[u8]) -> usize {
 
 impl Assembly {
     pub fn load<P: AsRef<Path>>(path: P) -> Result<Self, String> {
+        static SERIAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let data = fs::read(path.as_ref()).map_err(|e| format!("Failed to read DLL: {}", e))?;
         if data.len() < 0x40 || &data[0..2] != b"MZ" {
             return Err("Not a valid PE file".into());
@@ -429,9 +502,7 @@ impl Assembly {
         pos += 2;
 
         let mut tilde_off = 0usize;
-        let mut strings_heap = Vec::new();
-        let mut us_heap = Vec::new();
-        let mut blob_heap = Vec::new();
+        let (mut strings_at, mut us_heap, mut blob_at) = ((0, 0), (0, 0), (0, 0));
 
         for _ in 0..stream_count {
             let s_off = read_u32(&data, pos) as usize;
@@ -446,9 +517,9 @@ impl Assembly {
             let abs = md_off + s_off;
             match name.as_str() {
                 "#~" | "#-" => tilde_off = abs,
-                "#Strings" => strings_heap = data[abs..abs + s_size].to_vec(),
-                "#US" => us_heap = data[abs..abs + s_size].to_vec(),
-                "#Blob" => blob_heap = data[abs..abs + s_size].to_vec(),
+                "#Strings" => strings_at = (abs, s_size),
+                "#US" => us_heap = (abs, s_size),
+                "#Blob" => blob_at = (abs, s_size),
                 _ => {}
             }
         }
@@ -456,6 +527,9 @@ impl Assembly {
         if tilde_off == 0 {
             return Err("Missing #~ metadata stream".into());
         }
+
+        let strings_heap = &data[strings_at.0..strings_at.0 + strings_at.1];
+        let blob_heap = &data[blob_at.0..blob_at.0 + blob_at.1];
 
         // Parse #~ header
         let heap_sizes = data[tilde_off + 6];
@@ -518,20 +592,22 @@ impl Assembly {
         let mut assembly_refs = Vec::new();
         let mut type_refs = Vec::new();
         let mut type_defs = Vec::new();
-        let mut raw_fields: Vec<(u32, String, usize)> = Vec::new();
-        let mut raw_methods: Vec<(u32, u16, String, MethodSig, usize, usize)> = Vec::new();
-        let mut raw_member_refs: Vec<(u32, String, bool, MethodSig, usize)> = Vec::new();
-        let mut stand_alone_sigs: Vec<Vec<u8>> = Vec::new();
-        let mut raw_type_specs: Vec<Vec<u8>> = Vec::new();
+        let mut raw_fields: Vec<(u32, Name, usize)> = Vec::new();
+        let mut raw_methods: Vec<(u32, u16, Name, MethodSig, usize, usize)> = Vec::new();
+        let mut raw_member_refs: Vec<(u32, Name, bool, MethodSig, usize)> = Vec::new();
+        let mut local_sigs: Vec<(usize, usize)> = Vec::new();
+        let mut raw_type_specs: Vec<&[u8]> = Vec::new();
         let mut nested_classes: Vec<(usize, usize)> = Vec::new();
         let mut raw_method_specs: Vec<(u32, usize)> = Vec::new();
-        let mut raw_params: Vec<(u16, String)> = Vec::new();
+        let mut raw_params: Vec<(u16, Name, u16)> = Vec::new();
+        let mut literals: HashMap<u32, (u8, Vec<u8>)> = HashMap::default();
         let mut raw_impls: Vec<(usize, u32)> = Vec::new();
         let mut raw_rvas: Vec<(u32, usize)> = Vec::new();
-        let mut constants: HashMap<usize, i64> = HashMap::new();
+        let mut constants: HashMap<usize, i64> = HashMap::default();
         let mut raw_attrs: Vec<(u32, u32, usize)> = Vec::new();
         let mut property_map: Vec<(usize, usize)> = Vec::new();
-        let mut property_names: Vec<String> = Vec::new();
+        let mut property_names: Vec<Name> = Vec::new();
+        let mut resources: Vec<(String, usize, usize)> = Vec::new();
 
         for tid in 0..64 {
             let n = counts[tid];
@@ -552,18 +628,8 @@ impl Assembly {
                         let ns_i = read_idx(&data, &mut tpos, str_idx_size) as usize;
                         let name = read_cstr(&strings_heap, name_i);
                         let namespace = read_cstr(&strings_heap, ns_i);
-                        let full_name = if namespace.is_empty() {
-                            name.clone()
-                        } else {
-                            format!("{}.{}", namespace, name)
-                        };
-                        type_refs.push(TypeRef {
-                            resolution_scope: scope,
-                            name,
-                            namespace,
-                            full_name,
-                            assembly_name: String::new(),
-                        });
+                        let full_name = if namespace.is_empty() { name } else { Name::from(format!("{}.{}", namespace, name)) };
+                        type_refs.push(TypeRef { resolution_scope: scope, name, full_name, assembly_name: Name::default() });
                     }
                 }
                 0x02 => {
@@ -576,13 +642,9 @@ impl Assembly {
                         let extends = read_idx(&data, &mut tpos, sz_td_or_ref);
                         let fl = read_idx(&data, &mut tpos, tbl_idx_size(0x04)) as usize;
                         let ml = read_idx(&data, &mut tpos, tbl_idx_size(0x06)) as usize;
-                        let name = read_cstr(&strings_heap, name_i);
+                        let name = own_name(read_cstr(&strings_heap, name_i), serial);
                         let namespace = read_cstr(&strings_heap, ns_i);
-                        let full_name = if namespace.is_empty() {
-                            name.clone()
-                        } else {
-                            format!("{}.{}", namespace, name)
-                        };
+                        let full_name = if namespace.is_empty() { name } else { Name::from(format!("{}.{}", namespace, name)) };
                         type_defs.push(TypeDef {
                             index: idx + 1,
                             flags,
@@ -624,9 +686,9 @@ impl Assembly {
                 0x08 => {
                     // Param
                     for _ in 0..n {
-                        let seq = read_u16(&data, tpos + 2);
+                        let (flags, seq) = (read_u16(&data, tpos), read_u16(&data, tpos + 2));
                         tpos += 4;
-                        raw_params.push((seq, read_cstr(&strings_heap, read_idx(&data, &mut tpos, str_idx_size) as usize)));
+                        raw_params.push((seq, read_cstr(&strings_heap, read_idx(&data, &mut tpos, str_idx_size) as usize), flags));
                     }
                 }
                 0x09 => {
@@ -659,6 +721,7 @@ impl Assembly {
                         tpos += 2;
                         let parent = read_idx(&data, &mut tpos, sz_has_const);
                         let blob = read_blob(&blob_heap, read_idx(&data, &mut tpos, blob_idx_size) as usize);
+                        literals.insert(parent, (kind, blob.to_vec()));
                         if parent & 3 == 0 && (0x02..=0x0B).contains(&kind) && !blob.is_empty() {
                             let mut raw = [if matches!(kind, 4 | 6 | 8 | 10) && blob[blob.len() - 1] & 0x80 != 0 { 0xFF } else { 0u8 }; 8];
                             raw[..blob.len().min(8)].copy_from_slice(&blob[..blob.len().min(8)]);
@@ -682,7 +745,8 @@ impl Assembly {
                     // StandAloneSig
                     for _ in 0..n {
                         let sig_i = read_idx(&data, &mut tpos, blob_idx_size) as usize;
-                        stand_alone_sigs.push(read_blob(&blob_heap, sig_i).to_vec());
+                        let blob = read_blob(&blob_heap, sig_i);
+                        local_sigs.push((blob.as_ptr() as usize - data.as_ptr() as usize, blob.len()));
                     }
                 }
                 0x12 => tpos += n * (tbl_idx_size(0x02) + tbl_idx_size(0x14)), // EventMap
@@ -709,7 +773,7 @@ impl Assembly {
                     // TypeSpec
                     for _ in 0..n {
                         let sig_i = read_idx(&data, &mut tpos, blob_idx_size) as usize;
-                        raw_type_specs.push(read_blob(&blob_heap, sig_i).to_vec());
+                        raw_type_specs.push(read_blob(&blob_heap, sig_i));
                     }
                 }
                 0x1C => tpos += n * (2 + sz_mf + str_idx_size + tbl_idx_size(0x1A)), // ImplMap
@@ -730,7 +794,7 @@ impl Assembly {
                         if i == 0 {
                             let n = read_cstr(&strings_heap, name_i);
                             if !n.is_empty() {
-                                assembly_name = n;
+                                assembly_name = n.to_string();
                             }
                         }
                     }
@@ -746,7 +810,17 @@ impl Assembly {
                 }
                 0x26 => tpos += n * (4 + str_idx_size + blob_idx_size), // File
                 0x27 => tpos += n * (4 + 4 + str_idx_size * 2 + sz_impl), // ExportedType
-                0x28 => tpos += n * (4 + 4 + str_idx_size + sz_impl),   // ManifestResource
+                0x28 => {
+                    // ManifestResource: embedded ones lie in the resource directory of this file
+                    let dir = rva_to_off(read_u32(&data, clr_off + 24));
+                    for _ in 0..n {
+                        let off = read_u32(&data, tpos) as usize;
+                        tpos += 8;
+                        let name = read_cstr(&strings_heap, read_idx(&data, &mut tpos, str_idx_size) as usize);
+                        let implementation = read_idx(&data, &mut tpos, sz_impl);
+                        if let (0, Some(d)) = (implementation, dir) { resources.push((name.to_string(), d + off + 4, read_u32(&data, d + off) as usize)); }
+                    }
+                }
                 0x29 => {
                     // NestedClass
                     for _ in 0..n {
@@ -777,9 +851,9 @@ impl Assembly {
         }
 
         // Resolve TypeRef assembly names and nested TypeRef full names
-        let orig_tr_names: Vec<String> = type_refs.iter().map(|t| t.full_name.clone()).collect();
+        let orig_tr_names: Vec<Name> = type_refs.iter().map(|t| t.full_name).collect();
         for i in 0..type_refs.len() {
-            let mut chain = vec![type_refs[i].name.clone()];
+            let mut chain = vec![type_refs[i].name.as_str()];
             let mut scope = type_refs[i].resolution_scope;
             let mut hops = 0;
             while (scope & 3) == 3 && hops < 16 {
@@ -789,47 +863,47 @@ impl Assembly {
                 }
                 let enc_scope = type_refs[enc - 1].resolution_scope;
                 if (enc_scope & 3) == 3 {
-                    chain.push(type_refs[enc - 1].name.clone());
+                    chain.push(type_refs[enc - 1].name.as_str());
                 } else {
-                    chain.push(orig_tr_names[enc - 1].clone());
+                    chain.push(orig_tr_names[enc - 1].as_str());
                 }
                 scope = enc_scope;
                 hops += 1;
             }
             if chain.len() > 1 {
                 chain.reverse();
-                type_refs[i].full_name = chain.join("+");
+                type_refs[i].full_name = chain.join("+").into();
             }
             if (scope & 3) == 2 {
                 let row = (scope >> 2) as usize;
                 if let Some(aname) = assembly_refs.get(row.wrapping_sub(1)) {
-                    type_refs[i].assembly_name = aname.clone();
+                    type_refs[i].assembly_name = aname.into();
                 }
             }
         }
 
         // Resolve nested class full names
-        let mut enclosing_map: HashMap<usize, usize> = HashMap::new();
+        let mut enclosing_map: HashMap<usize, usize> = HashMap::default();
         for &(nested, enclosing) in &nested_classes {
             enclosing_map.insert(nested, enclosing);
         }
-        let orig_names: Vec<String> = type_defs.iter().map(|t| t.full_name.clone()).collect();
+        let orig_names: Vec<Name> = type_defs.iter().map(|t: &TypeDef| t.full_name).collect();
         for i in 0..type_defs.len() {
-            let mut chain = vec![type_defs[i].name.clone()];
+            let mut chain = vec![type_defs[i].name.as_str()];
             let mut cur = i + 1;
             while let Some(&enc) = enclosing_map.get(&cur) {
                 cur = enc;
                 if enc >= 1 && enc <= orig_names.len() {
                     if enclosing_map.contains_key(&enc) {
-                        chain.push(type_defs[enc - 1].name.clone());
+                        chain.push(type_defs[enc - 1].name.as_str());
                     } else {
-                        chain.push(orig_names[enc - 1].clone());
+                        chain.push(orig_names[enc - 1].as_str());
                     }
                 }
             }
             if chain.len() > 1 {
                 chain.reverse();
-                type_defs[i].full_name = chain.join("+");
+                type_defs[i].full_name = chain.join("+").into();
             }
         }
 
@@ -850,16 +924,16 @@ impl Assembly {
         }
 
         // Decode TypeSpec names (best-effort for GenericInst like List<T>, ConcurrentDictionary<K,V>)
-        let decode_td_or_ref = |coded: u32| -> String {
+        let decode_td_or_ref = |coded: u32| -> Name {
             let tag = coded & 3;
             let row = (coded >> 2) as usize;
             if row == 0 {
-                return String::new();
+                return Name::default();
             }
             match tag {
-                0 => type_defs.get(row - 1).map(|t| t.full_name.clone()).unwrap_or_default(),
-                1 => type_refs.get(row - 1).map(|t| t.full_name()).unwrap_or_default(),
-                _ => String::new(),
+                0 => type_defs.get(row - 1).map(|t| t.full_name).unwrap_or_default(),
+                1 => type_refs.get(row - 1).map(|t| t.full_name).unwrap_or_default(),
+                _ => Name::default(),
             }
         };
 
@@ -868,34 +942,38 @@ impl Assembly {
         let mut type_spec_args = Vec::with_capacity(raw_type_specs.len());
         for blob in &raw_type_specs {
             let full = decode_type(blob, &mut 0, &decode_td_or_ref);
-            let args = generic_args(&full);
-            let name = strip_args(&full).to_string();
+            let args: Vec<Name> = generic_args(&full).into_iter().map(Name::from).collect();
+            let name = Name::new(strip_args(&full));
             let spec_asm = if blob.first() == Some(&0x15) && blob.len() > 2 {
                 let mut p = 2;
                 let coded = read_compressed_uint(blob, &mut p) as u32;
                 if (coded & 3) == 1 {
-                    type_refs.get(((coded >> 2) as usize).wrapping_sub(1)).map(|t| t.assembly_name.clone()).unwrap_or_default()
+                    type_refs.get(((coded >> 2) as usize).wrapping_sub(1)).map(|t| t.assembly_name).unwrap_or_default()
                 } else {
-                    String::new()
+                    Name::default()
                 }
             } else {
-                String::new()
+                Name::default()
             };
             type_specs.push(name);
             type_spec_assemblies.push(spec_asm);
             type_spec_args.push(args);
         }
         // From here on, encoded type tokens may also refer to TypeSpecs.
-        let any_type = |coded: u32| -> String {
+        let any_type = |coded: u32| -> Name {
             if coded & 3 == 2 {
                 type_specs.get(((coded >> 2) as usize).wrapping_sub(1)).cloned().unwrap_or_default()
             } else {
                 decode_td_or_ref(coded)
             }
         };
-        let mut interfaces: HashMap<String, Vec<String>> = HashMap::new();
+        let mut interfaces: NameMap<Vec<Name>> = NameMap::default();
+        let mut generic_interfaces: NameMap<Vec<Name>> = NameMap::default();
         for (class, coded) in raw_impls {
             if let Some(td) = type_defs.get(class.wrapping_sub(1)) {
+                if let Some(a) = type_spec_args.get(((coded >> 2) as usize).wrapping_sub(1)).filter(|a| coded & 3 == 2 && !a.is_empty()) {
+                    generic_interfaces.entry(td.full_name.clone()).or_default().push(format!("{}<{}>", any_type(coded), join(a)).into());
+                }
                 interfaces.entry(td.full_name.clone()).or_default().push(any_type(coded));
             }
         }
@@ -920,7 +998,7 @@ impl Assembly {
         }
         // Build FieldDefs with owner_type
         let mut field_defs = Vec::with_capacity(total_fields);
-        let mut field_owners = vec![String::new(); total_fields];
+        let mut field_owners = vec![Name::default(); total_fields];
         for td in &type_defs {
             for f in td.field_list..td.field_end {
                 if f >= 1 && f <= total_fields {
@@ -940,7 +1018,7 @@ impl Assembly {
         }
 
         // Build MethodDefs with owner_type and parsed IL body
-        let mut method_owners = vec![String::new(); total_methods];
+        let mut method_owners = vec![Name::default(); total_methods];
         for td in &type_defs {
             for m in td.method_list..td.method_end {
                 if m >= 1 && m <= total_methods {
@@ -948,28 +1026,28 @@ impl Assembly {
                 }
             }
         }
+        // The file itself stays in memory: IL, resources and string literals are read from it when somebody asks.
+        let source = Arc::new(Source { data, local_sigs, types: type_defs.iter().map(|t| t.full_name).collect(), refs: type_refs.iter().map(|t| t.full_name).collect() });
+        let blob_heap = &source.data[blob_at.0..blob_at.0 + blob_at.1];
         let mut method_defs = Vec::with_capacity(total_methods);
         let param_starts: Vec<usize> = raw_methods.iter().map(|m| m.5).collect();
         for (i, (rva, flags, name, mut sig, sig_i, param_l)) in raw_methods.into_iter().enumerate() {
             let param_end = param_starts.get(i + 1).copied().unwrap_or(raw_params.len() + 1);
             let param_names = (param_l..param_end).filter_map(|p| raw_params.get(p.wrapping_sub(1))).filter(|p| p.0 > 0).map(|p| p.1.clone()).collect();
+            let param_rows = (param_l..param_end).filter_map(|p| raw_params.get(p.wrapping_sub(1)).map(|r| (r.0, r.2, p))).collect();
             decode_sig_types(read_blob(&blob_heap, sig_i), &mut sig, &decode_td_or_ref);
-            let body = if rva != 0 {
-                rva_to_off(rva).and_then(|off| {
-                    parse_method_body(&data, off, &stand_alone_sigs, &decode_td_or_ref).map(Arc::new)
-                })
-            } else {
-                None
-            };
+            let body_at = if rva != 0 { rva_to_off(rva).unwrap_or(0) } else { 0 };
             method_defs.push(Arc::new(MethodDef {
                 index: i + 1,
                 rva,
                 flags,
-                name,
+                name: explicit_name(name),
                 owner_type: method_owners[i].clone(),
                 param_names,
+                param_rows,
                 sig,
-                body,
+                body_at,
+                source: source.clone(),
             }));
         }
 
@@ -985,16 +1063,16 @@ impl Assembly {
             let tag = class_c & 7;
             let row = (class_c >> 3) as usize;
             let (class_name, class_assembly) = if row == 0 {
-                (String::new(), String::new())
+                (Name::default(), Name::default())
             } else {
                 match tag {
-                    0 => (type_defs.get(row - 1).map(|t| t.full_name.clone()).unwrap_or_default(), String::new()),
-                    1 => type_refs.get(row - 1).map(|t| (t.full_name(), t.assembly_name.clone())).unwrap_or_default(),
+                    0 => (type_defs.get(row - 1).map(|t| t.full_name).unwrap_or_default(), Name::default()),
+                    1 => type_refs.get(row - 1).map(|t| (t.full_name, t.assembly_name)).unwrap_or_default(),
                     4 => (
                         type_specs.get(row - 1).cloned().unwrap_or_default(),
                         type_spec_assemblies.get(row - 1).cloned().unwrap_or_default(),
                     ),
-                    _ => (String::new(), String::new()),
+                    _ => (Name::default(), Name::default()),
                 }
             };
             let class_args = if tag == 4 { type_spec_args.get(row.wrapping_sub(1)).cloned().unwrap_or_default() } else { Vec::new() };
@@ -1008,7 +1086,7 @@ impl Assembly {
                 sig,
             }));
         }
-        let custom_attrs = raw_attrs
+        let custom_attrs: Vec<(u32, Name, Vec<u8>, Vec<Name>)> = raw_attrs
             .into_iter()
             .map(|(parent, ctor, blob)| {
                 let row = (ctor >> 3) as usize;
@@ -1016,22 +1094,25 @@ impl Assembly {
                     2 => method_defs.get(row - 1).map(|m: &Arc<MethodDef>| m.owner_type.clone()),
                     _ => member_refs.get(row - 1).map(|m: &Arc<MemberRef>| m.class_name.clone()),
                 };
-                (parent, name.unwrap_or_default(), read_blob(&blob_heap, blob).to_vec())
+                let params = match ctor & 7 {
+                    2 => method_defs.get(row - 1).map(|m: &Arc<MethodDef>| m.sig.param_types.clone()),
+                    _ => member_refs.get(row - 1).map(|m: &Arc<MemberRef>| m.sig.param_types.clone()),
+                };
+                (parent, name.unwrap_or_default(), read_blob(&blob_heap, blob).to_vec(), params.unwrap_or_default())
             })
             .collect();
 
-        let mut type_by_name = HashMap::new();
+        let mut attrs_of: HashMap<u32, Vec<usize>> = HashMap::default();
+        for (i, a) in custom_attrs.iter().enumerate() { attrs_of.entry(a.0).or_default().push(i); }
+        let mut type_by_name = NameMap::default();
         for (i, td) in type_defs.iter().enumerate() {
             type_by_name.insert(td.full_name.clone(), i);
         }
 
         Ok(Assembly {
             name: assembly_name,
-            data,
-            sections,
-            strings_heap,
+            source,
             us_heap,
-            blob_heap,
             assembly_refs,
             type_refs,
             type_defs,
@@ -1043,28 +1124,67 @@ impl Assembly {
             type_spec_assemblies,
             type_spec_args,
             interfaces,
+            generic_interfaces,
             field_data,
+            literals,
+            resources,
             constants,
+            attrs_of,
             custom_attrs,
             properties,
             type_by_name,
         })
     }
 
+    pub fn resource(&self, name: &str) -> Option<&[u8]> {
+        let r = self.resources.iter().find(|r| r.0 == name).or_else(|| self.resources.iter().find(|r| r.0.eq_ignore_ascii_case(name)))?;
+        self.source.data.get(r.1..r.1 + r.2)
+    }
+
+    /// The texts of an embedded `.resources` file (ResourceReader, version 2).
+    pub fn resource_strings(&self, base: &str) -> HashMap<String, String> {
+        fn seven(d: &[u8], p: &mut usize) -> usize { let (mut n, mut sh) = (0, 0); while let Some(b) = d.get(*p) { *p += 1; n |= ((b & 0x7F) as usize) << sh; sh += 7; if b & 0x80 == 0 { break; } } n }
+        let mut out = HashMap::default();
+        let Some(d) = self.resource(&format!("{}.resources", base)) else { return out };
+        let int = |p: usize| d.get(p..p + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize).unwrap_or(0);
+        if int(0) != 0xBEEF_CACE { return out; }
+        let mut p = 12 + int(8);
+        if int(p) != 2 { return out; }
+        let (count, kinds) = (int(p + 4), int(p + 8));
+        p += 12;
+        for _ in 0..kinds { let n = seven(d, &mut p); p += n; }
+        p = (p + 7) & !7;
+        let positions = p + 4 * count;
+        let names = positions + 4 * count + 4;
+        let start = int(names - 4);
+        for i in 0..count {
+            let mut q = names + int(positions + 4 * i);
+            let n = seven(d, &mut q);
+            let Some(raw) = d.get(q..q + n) else { continue };
+            let name = String::from_utf16_lossy(&raw.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>());
+            let mut v = start + int(q + n);
+            if seven(d, &mut v) != 1 { continue; }
+            let n = seven(d, &mut v);
+            if let Some(t) = d.get(v..v + n) { out.insert(name, String::from_utf8_lossy(t).into_owned()); }
+        }
+        out
+    }
+
     pub fn read_user_string(&self, token: u32) -> String {
         let idx = (token & 0x00FF_FFFF) as usize;
-        if idx >= self.us_heap.len() {
+        let heap = &self.source.data[self.us_heap.0..self.us_heap.0 + self.us_heap.1];
+        if idx >= heap.len() {
             return String::new();
         }
         let mut pos = idx;
-        let len = read_compressed_uint(&self.us_heap, &mut pos);
+        let len = read_compressed_uint(heap, &mut pos);
         if len == 0 {
             return String::new();
         }
         // Last byte is terminal flag (0 or 1); UTF-16LE chars are (len - 1) / 2
         let byte_len = len.saturating_sub(1);
-        let end = (pos + byte_len).min(self.us_heap.len());
-        let slice = &self.us_heap[pos..end];
+        let end = (pos + byte_len).min(heap.len());
+        let slice = &heap[pos..end];
         let mut u16s = Vec::with_capacity(slice.len() / 2);
         let mut i = 0;
         while i + 1 < slice.len() {
@@ -1087,24 +1207,17 @@ impl Assembly {
         None
     }
 
-    pub fn resolve_type_token(&self, token: u32) -> String {
+    pub fn resolve_type_token(&self, token: u32) -> Name {
         self.resolve_type_token_with_asm(token).0
     }
 
-    pub fn resolve_type_token_with_asm(&self, token: u32) -> (String, String) {
-        let tbl = token >> 24;
-        let row = (token & 0x00FF_FFFF) as usize;
-        if row == 0 {
-            return (String::new(), String::new());
-        }
-        match tbl {
-            0x01 => self.type_refs.get(row - 1).map(|t| (t.full_name(), t.assembly_name.clone())).unwrap_or_default(),
-            0x02 => (self.type_defs.get(row - 1).map(|t| t.full_name.clone()).unwrap_or_default(), String::new()),
-            0x1B => (
-                self.type_specs.get(row - 1).cloned().unwrap_or_default(),
-                self.type_spec_assemblies.get(row - 1).cloned().unwrap_or_default(),
-            ),
-            _ => (String::new(), String::new()),
+    pub fn resolve_type_token_with_asm(&self, token: u32) -> (Name, Name) {
+        let row = ((token & 0x00FF_FFFF) as usize).wrapping_sub(1);
+        match token >> 24 {
+            0x01 => self.type_refs.get(row).map(|t| (t.full_name, t.assembly_name)).unwrap_or_default(),
+            0x02 => (self.type_defs.get(row).map(|t| t.full_name).unwrap_or_default(), Name::default()),
+            0x1B => (self.type_specs.get(row).copied().unwrap_or_default(), self.type_spec_assemblies.get(row).copied().unwrap_or_default()),
+            _ => Default::default(),
         }
     }
 }
@@ -1112,8 +1225,8 @@ impl Assembly {
 fn parse_method_body(
     data: &[u8],
     off: usize,
-    stand_alone_sigs: &[Vec<u8>],
-    name_of: &dyn Fn(u32) -> String,
+    local_sigs: &[(usize, usize)],
+    name_of: &dyn Fn(u32) -> Name,
 ) -> Option<MethodBody> {
     if off >= data.len() {
         return None;
@@ -1144,18 +1257,10 @@ fn parse_method_body(
         let max_stack = read_u16(data, off + 2) as usize;
         let code_size = read_u32(data, off + 4) as usize;
         let local_sig_tok = read_u32(data, off + 8);
-        let local_count = if (local_sig_tok >> 24) == 0x11 {
-            let row = (local_sig_tok & 0x00FF_FFFF) as usize;
-            if row >= 1 && row <= stand_alone_sigs.len() {
-                parse_locals_count(&stand_alone_sigs[row - 1])
-            } else {
-                0
-            }
-        } else {
-            0
-        };
+        let row = (local_sig_tok & 0x00FF_FFFF) as usize;
+        let blob = local_sigs.get(row.wrapping_sub(1)).filter(|_| local_sig_tok >> 24 == 0x11).map(|s| &data[s.0..s.0 + s.1]).unwrap_or(&[]);
+        let local_count = parse_locals_count(blob);
         let local_types = if local_count > 0 {
-            let blob = &stand_alone_sigs[(local_sig_tok & 0x00FF_FFFF) as usize - 1];
             let mut p = 1;
             let _ = read_compressed_uint(blob, &mut p);
             (0..local_count).map(|_| decode_type(blob, &mut p, name_of)).collect()

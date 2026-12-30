@@ -57,10 +57,10 @@ fn include(url: &str) -> String {
 }
 
 pub fn resource(name: &str) -> String {
-    format!("/WebResource.axd?d={}", name)
+    format!("/WebResource.axd?d={}{}", name, version())
 }
 
-const POSTBACK: &str = "var theForm = document.forms['form1'] || document.forms[0];\r\nfunction __doPostBack(eventTarget, eventArgument) {\r\n    if (!theForm.onsubmit || theForm.onsubmit() != false) {\r\n        theForm.__EVENTTARGET.value = eventTarget;\r\n        theForm.__EVENTARGUMENT.value = eventArgument;\r\n        theForm.submit();\r\n    }\r\n}\r\n";
+const POSTBACK: &str = "var theForm = document.forms['{0}'];\r\nif (!theForm) {\r\n    theForm = document.{0};\r\n}\r\nfunction __doPostBack(eventTarget, eventArgument) {\r\n    if (!theForm.onsubmit || (theForm.onsubmit() != false)) {\r\n        theForm.__EVENTTARGET.value = eventTarget;\r\n        theForm.__EVENTARGUMENT.value = eventArgument;\r\n        theForm.submit();\r\n    }\r\n}\r\n";
 
 pub fn validator(vm: &mut Vm, c: &Value) -> R<()> {
     let id = client_id(c);
@@ -90,10 +90,8 @@ pub fn validation_summary(vm: &mut Vm, c: &Value) {
 
 // ---- The form element ----
 
-pub fn form(vm: &mut Vm, c: &Value, w: &Value) -> R<()> {
-    // Children render first, because they register scripts and hidden fields.
-    let inner = super::render::new_writer();
-    children(vm, c, &inner)?;
+/// The attributes of the form tag, collected on the writer for the next tag.
+fn form_attributes(vm: &mut Vm, c: &Value, w: &Value) -> R<()> {
     let validators = vm.web.scripts.arrays.iter().any(|a| a.0 == "Page_Validators") || vm.web.scripts.force_validators;
     let url = vm.web.exec_path.clone();
     let query: Vec<String> = vm.web.query.map(|m| m.pairs()).unwrap_or_default().into_iter().flat_map(|(k, v)| v.items().into_iter().map(move |x| format!("{}={}", super::services::url_encode(&k.to_display_string()), super::services::url_encode(&x.to_display_string())))).collect();
@@ -107,7 +105,45 @@ pub fn form(vm: &mut Vm, c: &Value, w: &Value) -> R<()> {
     let d = c.gs("DefaultButton");
     if !d.is_empty() { let b = tree::find_control(vm, &vm.web.page.clone(), &d)?; attr(w, "onkeypress", format!("javascript:return WebForm_FireDefaultButton(event, '{}')", client_id(&b))); vm.web.scripts.web_forms = true; }
     attr(w, "id", client_id(c));
-    open(w, "form");
+    Ok(())
+}
+
+/// HtmlControl.RenderAttributes: writes ` name="value"` pairs as text.
+pub fn write_attributes(vm: &mut Vm, c: &Value, w: &Value) -> R<()> {
+    let t = super::render::new_writer();
+    if short(c) == "HtmlForm" {
+        form_attributes(vm, c, &t)?;
+    } else {
+        for (k, v) in c.f("$Attributes").map(|m| m.pairs()).unwrap_or_default() { attr(&t, &k.to_display_string(), v.to_display_string()); }
+    }
+    for (k, v) in super::render::with(&t, |d| std::mem::take(&mut d.attrs)).unwrap_or_default() {
+        raw(w, &format!(" {}=\"{}\"", k, super::render::ea(&v)));
+    }
+    Ok(())
+}
+
+/// Page state for a hidden field, encrypted when the site asks for it.
+pub fn hide(vm: &mut Vm, v: &Value) -> R<String> {
+    if super::services::encrypt_state(vm) { state::seal_secret(v) } else { Ok(state::seal(v)) }
+}
+
+pub fn form(vm: &mut Vm, c: &Value, w: &Value) -> R<()> {
+    // Children render first, because they register scripts and hidden fields.
+    let inner = super::render::new_writer();
+    children(vm, c, &inner)?;
+    let validators = vm.web.scripts.arrays.iter().any(|a| a.0 == "Page_Validators") || vm.web.scripts.force_validators;
+    let url = vm.web.exec_path.clone();
+    let ty = vm.type_name(c);
+    if vm.is_user_type(&ty) && vm.resolve_virtual(&ty, "RenderAttributes", 1, None).is_some() {
+        // An application class that writes the attributes of its form itself
+        raw(w, "<form");
+        tree::hook(vm, c, "RenderAttributes", vec![w.clone()])?;
+        raw(w, ">");
+        super::render::with(w, |d| d.stack.push("form".into()));
+    } else {
+        form_attributes(vm, c, w)?;
+        open(w, "form");
+    }
     let page = vm.web.page.clone();
     let mut s = vm.web.scripts.clone();
     if validators { s.on_submit.push(("ValidatorOnSubmit".into(), "if (typeof(ValidatorOnSubmit) == \"function\" && ValidatorOnSubmit() == false) return false;".into())); s.postback = true; }
@@ -124,7 +160,7 @@ pub fn form(vm: &mut Vm, c: &Value, w: &Value) -> R<()> {
     top.push_str(&hidden("__VIEWSTATE", &page.f("$$viewstate").to_display_string()));
     top.push_str("</div>\r\n");
     raw(w, &top);
-    if post { raw(w, &tag(POSTBACK)); }
+    if post { raw(w, &tag(&POSTBACK.replace("{0}", &client_id(c)))); }
     if s.web_forms || post && sm { raw(w, &include(&resource("WebForms.js"))); }
     if validators { raw(w, &include(&resource("WebUIValidation.js"))); }
     if s.focus_script { raw(w, &include(&resource("Focus.js"))); }
@@ -137,7 +173,8 @@ pub fn form(vm: &mut Vm, c: &Value, w: &Value) -> R<()> {
     let mut h: u32 = 0x811c9dc5;
     for b in url.to_ascii_lowercase().bytes() { h = (h ^ b as u32).wrapping_mul(0x01000193); }
     mid.push_str(&hidden("__VIEWSTATEGENERATOR", &format!("{:08X}", h)));
-    mid.push_str(&hidden("__EVENTVALIDATION", &state::seal(&Value::list(s.allowed.iter().map(|a| Value::str(a.as_str())).collect()))));
+    if super::services::encrypt_state(vm) { mid.push_str(&hidden("__VIEWSTATEENCRYPTED", "")); }
+    mid.push_str(&hidden("__EVENTVALIDATION", &hide(vm, &Value::list(s.allowed.iter().map(|a| Value::str(a.as_str())).collect()))?));
     if let Some(p) = s.hidden.iter().find(|h| h.0 == "__PREVIOUSPAGE") { mid.push_str(&hidden(&p.0, &p.1)); }
     mid.push_str("</div>\r\n");
     raw(w, &mid);
@@ -182,6 +219,8 @@ fn register(list: &mut Vec<(String, String)>, key: String, script: String) {
 pub fn method(vm: &mut Vm, c: &Value, sh: &str, name: &str, a: &[Value]) -> Option<R<Value>> {
     let s = |i: usize| a.get(i).map(|v| v.to_display_string()).unwrap_or_default();
     match sh {
+        // Who asks wants to register them again for the page. They already belong to the page here.
+        "ScriptManager" if name.starts_with("GetRegistered") => Some(Ok(Value::list(vec![]))),
         "ClientScriptManager" | "Page" => {
             let typed = !a.is_empty() && a.len() >= 3;
             match name {
@@ -199,9 +238,9 @@ pub fn method(vm: &mut Vm, c: &Value, sh: &str, name: &str, a: &[Value]) -> Opti
                 "GetPostBackEventReference" | "GetPostBackClientHyperlink" | "GetPostBackClientEvent" => {
                     let (t, arg) = if short(&a[0]) == "PostBackOptions" { (a[0].get("TargetControl"), a[0].gs("Argument")) } else { (a[0].clone(), s(1)) };
                     let r = post_ref(vm, &unique_id(&t), &arg);
-                    return Some(Ok(Value::Str(if name.ends_with("Hyperlink") { format!("javascript:{}", r) } else { r })));
+                    return Some(Ok(Value::Str(if name.ends_with("Hyperlink") { format!("javascript:{}", r).into() } else { r.into() })));
                 }
-                "GetWebResourceUrl" => return Some(Ok(Value::Str(resource(&s(1))))),
+                "GetWebResourceUrl" => return Some(Ok(Value::str(resource(&s(1))))),
                 "RegisterForEventValidation" | "ValidateEvent" => {}
                 _ => return None,
             }
@@ -226,9 +265,11 @@ pub fn method(vm: &mut Vm, c: &Value, sh: &str, name: &str, a: &[Value]) -> Opti
 pub fn script_manager_static(vm: &mut Vm, name: &str, a: &[Value]) -> Option<R<Value>> {
     match name {
         "GetCurrent" => Some(Ok(vm.web.script_manager.clone())),
+
         _ => None,
     }
-    .or_else(|| { let c = Value::managed("System.Web.UI.ClientScriptManager"); method(vm, &c, "ClientScriptManager", name, a) })
+    // The static methods name the control or page first.
+    .or_else(|| { let c = Value::managed("System.Web.UI.ClientScriptManager"); let a = if name.starts_with("Register") && a.first().map(|x| x.is_managed()).unwrap_or(false) { &a[1..] } else { a }; method(vm, &c, "ClientScriptManager", name, a) })
 }
 
 // ---- ScriptManager and partial rendering ----
@@ -243,10 +284,11 @@ pub fn pre_render(vm: &mut Vm, c: &Value, sh: &str) -> R<()> {
         "ScriptManager" if !c.gb("EnablePartialRendering") => {}
         "ScriptManager" => {
             c.set("IsInAsyncPostBack", Value::Bool(vm.web.async_target.is_some()));
+            let debug = super::services::debugging(vm);
             let s = &mut vm.web.scripts;
-            register(&mut s.includes, "MicrosoftAjax.js".into(), "/ScriptResource.axd?d=MicrosoftAjax.js".into());
-            register(&mut s.includes, "ajax-check".into(), "js:if (typeof(Sys) === 'undefined') throw new Error('ASP.NET Ajax client-side framework failed to load.');\r\n".into());
-            register(&mut s.includes, "MicrosoftAjaxWebForms.js".into(), "/ScriptResource.axd?d=MicrosoftAjaxWebForms.js".into());
+            register(&mut s.includes, "MicrosoftAjax.js".into(), format!("/ScriptResource.axd?d=MicrosoftAjax.js{}", version()));
+            if debug { register(&mut s.includes, "ajax-check".into(), "js:if (typeof(Sys) === 'undefined') throw new Error('ASP.NET Ajax client-side framework failed to load.');\r\n".into()); }
+            register(&mut s.includes, "MicrosoftAjaxWebForms.js".into(), format!("/ScriptResource.axd?d=MicrosoftAjaxWebForms.js{}", version()));
         }
         "UpdateProgress" => {
             let t = c.gs("AssociatedUpdatePanelID");
@@ -256,7 +298,7 @@ pub fn pre_render(vm: &mut Vm, c: &Value, sh: &str) -> R<()> {
         "Timer" => {
             let id = unique_id(c);
             post_ref(vm, &id, "");
-            register(&mut vm.web.scripts.includes, "MicrosoftAjaxTimer.js".into(), "/ScriptResource.axd?d=MicrosoftAjaxTimer.js".into());
+            register(&mut vm.web.scripts.includes, "MicrosoftAjaxTimer.js".into(), format!("/ScriptResource.axd?d=MicrosoftAjaxTimer.js{}", version()));
             vm.web.scripts.startup.push((format!("timer{}", client_id(c)), format!("Sys.Application.add_init(function() {{\r\n    $create(Sys.UI._Timer, {{\"enabled\":{},\"interval\":{},\"uniqueID\":\"{}\"}}, null, null, $get(\"{}\"));\r\n}});\r\n", c.gb("Enabled"), c.gs("Interval"), unique_id(c), client_id(c))));
         }
         _ => {}
@@ -307,7 +349,7 @@ pub fn render(vm: &mut Vm, c: &Value, sh: &str, w: &Value) -> R<bool> {
             let inner = super::render::new_writer();
             children(vm, c, &inner)?;
             let t = super::render::text(&inner);
-            c.setf("$$html", Value::Str(t.clone()));
+            c.setf("$$html", Value::str(t.clone()));
             raw(w, &t);
             close(w);
         }
@@ -368,6 +410,14 @@ pub fn finish_async(vm: &mut Vm, html: String) -> R<String> {
     Ok(out)
 }
 
+/// Browsers keep the scripts for a day, so the address changes with their content.
+fn version() -> &'static str {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| {
+        let all = [include_str!("client/ajax.js"), include_str!("client/validation.js"), include_str!("client/webforms.js")].concat();
+        format!("&t={:x}", all.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3)))
+    })
+}
 pub fn serve_resource(path: &str) -> bool {
     let d = Request::query("d");
     let l = path.to_ascii_lowercase();

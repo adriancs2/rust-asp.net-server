@@ -85,3 +85,34 @@ pub fn parse_iso_to_ticks(s: &str) -> Option<i64> {
     let unix_secs = days * 86_400 + h * 3600 + m * 60 + sec;
     Some(UNIX_EPOCH_TICKS + unix_secs * TICKS_PER_SEC)
 }
+
+// ---- Local time ----
+
+#[cfg(windows)]
+fn convert_zone(ticks: i64, to_local: bool) -> i64 {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SystemTimeToTzSpecificLocalTime(zone: *const u8, from: *const [u16; 8], to: *mut [u16; 8]) -> i32;
+        fn TzSpecificLocalTimeToSystemTime(zone: *const u8, from: *const [u16; 8], to: *mut [u16; 8]) -> i32;
+    }
+    let (y, mo, d, h, m, s) = ticks_to_ymdhms(ticks);
+    if !(1602..=9998).contains(&y) { return ticks; }
+    let from = [y as u16, mo as u16, 0, d as u16, h as u16, m as u16, s as u16, 0];
+    let mut to = [0u16; 8];
+    // SAFETY: both pointers refer to SYSTEMTIME-sized arrays; a null zone means the current one.
+    let ok = unsafe { if to_local { SystemTimeToTzSpecificLocalTime(std::ptr::null(), &from, &mut to) } else { TzSpecificLocalTimeToSystemTime(std::ptr::null(), &from, &mut to) } };
+    if ok == 0 { return ticks; }
+    let day = crate::format::ymd_to_ticks(to[0] as i64, to[1] as i64, to[3] as i64);
+    day + (to[4] as i64 * 3600 + to[5] as i64 * 60 + to[6] as i64) * TICKS_PER_SEC + ticks.rem_euclid(TICKS_PER_SEC)
+}
+
+#[cfg(not(windows))]
+fn convert_zone(ticks: i64, _to_local: bool) -> i64 { ticks }
+
+pub fn to_local(ticks: i64) -> i64 { convert_zone(ticks, true) }
+pub fn to_utc(ticks: i64) -> i64 { convert_zone(ticks, false) }
+pub fn now_local_ticks() -> i64 { to_local(now_utc_ticks()) }
+
+/// DateTimeKind; 0 is Unspecified.
+pub const UTC: u8 = 1;
+pub const LOCAL: u8 = 2;

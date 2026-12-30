@@ -1,18 +1,48 @@
+mod archive;
+mod attrs;
 mod bcl;
+mod crypto;
 mod datetime;
 mod decimal;
+mod di;
+mod dom;
+mod drawing;
+mod dynamic;
+mod equality;
+mod exec;
 mod format;
+mod io;
 mod jit;
+mod json;
+mod linked;
+mod linqexpr;
+mod mef;
 mod metadata;
+mod netfx;
+mod nethttp;
+mod netregex;
 mod obj;
+mod petapoco;
+mod quick;
+mod reflect;
+mod shared;
 mod shims;
+mod sites;
+mod slice;
+mod sqlclient_shim;
 mod sqlite_shim;
+mod tasks;
+mod text;
+mod threads;
+mod typedesc;
+mod uri;
 mod value;
+mod vb;
 mod vm;
 mod webforms;
 mod xml;
+mod xmlser;
 
-use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -25,7 +55,21 @@ use crate::metadata::Assembly;
 use crate::value::{ObjData, Value};
 use crate::vm::Vm;
 
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+/// Every thread of the server gets memory blocks of its own, and most of them stay nearly empty. Windows then only has
+/// to provide the parts that are used.
+fn commit_on_demand() {
+    // `mi_option_page_commit_on_demand` of mimalloc 3 (Cargo.lock holds the version). An unknown number is ignored.
+    const OPTION: std::ffi::c_int = 40;
+    unsafe extern "C" { fn mi_option_set(option: std::ffi::c_int, value: std::ffi::c_long); }
+    // SAFETY: the allocator is part of this program, and no other thread runs yet.
+    unsafe { mi_option_set(OPTION, 1) }
+}
+
 fn main() {
+    commit_on_demand();
     let args: Vec<String> = env::args().collect();
     let app_root = args
         .get(1)
@@ -58,12 +102,13 @@ fn main() {
         .method_defs
         .iter()
         .find(|m| m.name == "Application_BeginRequest" && !classic)
-        .map(|m| m.owner_type.clone());
+        .map(|m| m.owner_type.to_string());
     match &global_type {
         Some(gt) => println!("Detected Pageless Global type: {}", gt),
         None => println!("Running in classic Web Forms (.aspx) mode"),
     }
 
+    crate::vm::CLASSIC.store(classic && app_root.join("bin").join("Newtonsoft.Json.dll").is_file(), std::sync::atomic::Ordering::Relaxed);
     let vm = Arc::new(Mutex::new(Vm::new(Arc::clone(&asm), app_root.clone())));
     if let Some(parent) = dll_path.parent() {
         vm.lock().unwrap().add_probe_dir(parent.to_path_buf());
@@ -97,8 +142,9 @@ fn main() {
     if let Some(ref gt) = global_type {
         let mut guard = vm.lock().unwrap();
         let global_inst = Value::obj(ObjData::Managed {
-            type_name: gt.clone(),
-            fields: HashMap::new(),
+            type_name: gt.clone().into(),
+            targs: Default::default(),
+            fields: Default::default(),
         });
         if asm.find_method(gt, "Application_Start").is_some() {
             println!("Running {}.Application_Start()...", gt);
@@ -117,6 +163,9 @@ fn main() {
     }
 
     let mut options = ServerOptions::new(format!("127.0.0.1:{}", port));
+    // Browsers try the IPv6 address of "localhost" first.
+    let v6 = format!("[::1]:{}", port);
+    if std::net::TcpListener::bind(&v6).is_ok() { options.bindings.push(v6); }
     options.content_root = app_root.clone();
     options.server_header = None; // Pageless hardening: hide server header
     options.log = Some(default_log);
@@ -160,6 +209,7 @@ fn handle_http_request(
         let mut guard = vm.lock().unwrap();
         guard.http_items.clear();
         guard.request_completed = false;
+        guard.web.flushed = false;
         let global_inst = Value::obj(ObjData::HttpApplicationMarker);
         let res = guard.invoke_by_name(
             global_type,

@@ -1,9 +1,8 @@
 use rusqlite::types::Value as SqlVal;
 use rusqlite::{params_from_iter, Connection};
-use std::sync::Arc;
 
 use crate::datetime::format_ticks_iso;
-use crate::value::{ObjData, Value};
+use crate::value::{ObjData, Value, ObjRef};
 
 pub fn dispatch_sqlite(
     class_name: &str,
@@ -33,7 +32,7 @@ pub fn dispatch_sqlite(
                     match res {
                         Ok(c) => {
                             let _ = c.execute_batch("PRAGMA foreign_keys = ON;");
-                            *conn = Some(c);
+                            *conn = Some(Box::new(c));
                             return Some(Ok(None));
                         }
                         Err(e) => return Some(Err(format!("SQLiteConnection.Open({}): {}", path, e))),
@@ -70,9 +69,9 @@ pub fn dispatch_sqlite(
         | ("System.Data.Common.DbConnection", "CreateCommand") => {
             if let Some(Value::Obj(conn_arc)) = args.first() {
                 return Some(Ok(Some(Value::obj(ObjData::SqliteCmd {
-                    conn: Arc::clone(conn_arc),
+                    conn: ObjRef::clone(conn_arc),
                     sql: String::new(),
-                    params: Vec::new(),
+                    params: Default::default(),
                 }))));
             }
             Some(Err("CreateCommand on non-connection".into()))
@@ -97,15 +96,15 @@ pub fn dispatch_sqlite(
             };
             let conn = match conn_val {
                 Value::Obj(o) => o,
-                _ => Arc::new(std::sync::Mutex::new(ObjData::SqliteConn {
+                _ => ObjRef::new(ObjData::SqliteConn {
                     conn_str: String::new(),
                     conn: None,
-                })),
+                }),
             };
             Some(Ok(Some(Value::obj(ObjData::SqliteCmd {
                 conn,
                 sql,
-                params: Vec::new(),
+                params: Default::default(),
             }))))
         }
         ("System.Data.SQLite.SQLiteCommand", "set_CommandText")
@@ -129,13 +128,13 @@ pub fn dispatch_sqlite(
             } else {
                 String::new()
             };
-            Some(Ok(Some(Value::Str(sql))))
+            Some(Ok(Some(Value::str(sql))))
         }
         ("System.Data.SQLite.SQLiteCommand", "set_Connection")
         | ("System.Data.Common.DbCommand", "set_Connection") => {
             if let (Some(Value::Obj(cmd_o)), Some(Value::Obj(conn_o))) = (args.first(), args.get(1)) {
                 if let ObjData::SqliteCmd { ref mut conn, .. } = *cmd_o.lock().unwrap() {
-                    *conn = Arc::clone(conn_o);
+                    *conn = ObjRef::clone(conn_o);
                 }
             }
             Some(Ok(None))
@@ -144,7 +143,7 @@ pub fn dispatch_sqlite(
         | ("System.Data.Common.DbCommand", "get_Parameters") => {
             if let Some(Value::Obj(cmd_o)) = args.first() {
                 return Some(Ok(Some(Value::obj(ObjData::SqliteParamList {
-                    cmd: Arc::clone(cmd_o),
+                    cmd: ObjRef::clone(cmd_o),
                 }))));
             }
             Some(Ok(Some(Value::Null)))
@@ -169,7 +168,7 @@ pub fn dispatch_sqlite(
         ("System.Data.SQLite.SQLiteParameter", ".ctor") => {
             let name = args.get(1).map(|v| v.to_display_string()).unwrap_or_default();
             let val = args.get(2).cloned().unwrap_or(Value::Null);
-            Some(Ok(Some(Value::obj(ObjData::Tuple(vec![Value::Str(name), val])))))
+            Some(Ok(Some(Value::obj(ObjData::Tuple(vec![Value::str(name), val])))))
         }
         ("System.Data.SQLite.SQLiteParameterCollection", "Add")
         | ("System.Data.Common.DbParameterCollection", "Add") => {
@@ -262,7 +261,7 @@ pub fn dispatch_sqlite(
             } else {
                 String::new()
             };
-            Some(Ok(Some(Value::Str(name))))
+            Some(Ok(Some(Value::str(name))))
         }
         ("System.Data.SQLite.SQLiteDataReader", "IsDBNull")
         | ("System.Data.Common.DbDataReader", "IsDBNull") => {
@@ -277,7 +276,7 @@ pub fn dispatch_sqlite(
         }
         ("System.Data.SQLite.SQLiteDataReader", "GetString")
         | ("System.Data.Common.DbDataReader", "GetString") => {
-            Some(Ok(Some(Value::Str(reader_cell(args.first(), args.get(1)).to_display_string()))))
+            Some(Ok(Some(Value::str(reader_cell(args.first(), args.get(1)).to_display_string()))))
         }
         ("System.Data.SQLite.SQLiteDataReader", "GetInt32")
         | ("System.Data.Common.DbDataReader", "GetInt32") => {
@@ -304,7 +303,7 @@ pub fn dispatch_sqlite(
         ("System.Data.SQLite.SQLiteDataAdapter", ".ctor") => {
             if let Some(Value::Obj(cmd_o)) = args.get(1) {
                 return Some(Ok(Some(Value::obj(ObjData::SqliteAdapter {
-                    cmd: Arc::clone(cmd_o),
+                    cmd: ObjRef::clone(cmd_o),
                 }))));
             }
             Some(Ok(Some(Value::Null)))
@@ -317,19 +316,19 @@ pub fn dispatch_sqlite(
         | ("System.Data.SQLite.SQLiteDataAdapter", "Fill") => {
             let cmd_val = if let Some(Value::Obj(o)) = args.first() {
                 if let ObjData::SqliteAdapter { ref cmd } = *o.lock().unwrap() {
-                    Some(Value::Obj(Arc::clone(cmd)))
+                    Some(Value::Obj(ObjRef::clone(cmd)))
                 } else { None }
             } else { None };
             match exec_reader(cmd_val.as_ref()) {
                 Ok(Some(Value::Obj(r_o))) => {
                     let (cols, rows) = if let ObjData::SqliteReader { ref columns, ref rows, .. } = *r_o.lock().unwrap() {
-                        (columns.clone(), rows.clone())
+                        (columns.clone(), rows.to_vec())
                     } else { (Vec::new(), Vec::new()) };
                     let count = rows.len() as i32;
                     if let Some(Value::Obj(dt_o)) = args.get(1) {
                         if let ObjData::DataTable { ref mut columns, rows: ref mut dt_rows } = *dt_o.lock().unwrap() {
                             *columns = cols;
-                            *dt_rows = rows;
+                            **dt_rows = rows;
                         }
                     }
                     Some(Ok(Some(Value::I4(count))))
@@ -341,14 +340,14 @@ pub fn dispatch_sqlite(
         ("System.Data.DataTable", ".ctor") => {
             Some(Ok(Some(Value::obj(ObjData::DataTable {
                 columns: Vec::new(),
-                rows: Vec::new(),
+                rows: Default::default(),
             }))))
         }
         ("System.Data.DataTable", "get_Rows") => {
             let row_objs: Vec<Value> = if let Some(Value::Obj(o)) = args.first() {
                 if let ObjData::DataTable { ref columns, ref rows } = *o.lock().unwrap() {
                     rows.iter()
-                        .map(|vals| Value::obj(ObjData::DataRow { columns: columns.clone(), values: vals.clone() }))
+                        .map(|vals| Value::obj(ObjData::DataRow { columns: columns.clone(), values: Box::new(vals.clone()) }))
                         .collect()
                 } else { Vec::new() }
             } else { Vec::new() };
@@ -357,7 +356,7 @@ pub fn dispatch_sqlite(
         ("System.Data.DataTable", "get_Columns") => {
             let cols: Vec<Value> = if let Some(Value::Obj(o)) = args.first() {
                 if let ObjData::DataTable { ref columns, .. } = *o.lock().unwrap() {
-                    columns.iter().map(|c| Value::Str(c.clone())).collect()
+                    columns.iter().map(|c| Value::str(c.clone())).collect()
                 } else { Vec::new() }
             } else { Vec::new() };
             Some(Ok(Some(Value::obj(ObjData::List(cols)))))
@@ -433,9 +432,9 @@ fn to_sql_val(v: &Value) -> SqlVal {
         Value::I4(n) => SqlVal::Integer(*n as i64),
         Value::I8(n) => SqlVal::Integer(*n),
         Value::R8(f) => SqlVal::Real(*f),        Value::Dec(d) => SqlVal::Real(d.to_f64()),        Value::Char(_) => SqlVal::Text(v.to_display_string()),        Value::Enum(_, n) => SqlVal::Integer(*n),
-        Value::Str(s) => SqlVal::Text(s.clone()),
+        Value::Str(s) => SqlVal::Text(s.clone().to_string()),
         Value::Obj(o) => match &*o.lock().unwrap() {
-            ObjData::DateTime(ticks) => SqlVal::Text(format_ticks_iso(*ticks)),
+            ObjData::DateTime(ticks, _) => SqlVal::Text(format_ticks_iso(*ticks)),
             ObjData::StringBuilder(s) => SqlVal::Text(s.clone()),
             _ => SqlVal::Text(v.to_display_string()),
         },
@@ -455,7 +454,7 @@ fn from_sql_val(v: SqlVal) -> Value {
             }
         }
         SqlVal::Real(f) => Value::R8(f),
-        SqlVal::Text(s) => Value::Str(s),
+        SqlVal::Text(s) => Value::str(s),
         SqlVal::Blob(b) => Value::obj(ObjData::Array {
             elem_type: "System.Byte".into(),
             items: b.into_iter().map(|x| Value::I4(x as i32)).collect(),
@@ -463,10 +462,10 @@ fn from_sql_val(v: SqlVal) -> Value {
     }
 }
 
-fn extract_cmd(arg: Option<&Value>) -> Result<(Arc<std::sync::Mutex<ObjData>>, String, Vec<(String, Value)>), String> {
+fn extract_cmd(arg: Option<&Value>) -> Result<(ObjRef, String, Vec<(String, Value)>), String> {
     if let Some(Value::Obj(o)) = arg {
         if let ObjData::SqliteCmd { ref conn, ref sql, ref params } = *o.lock().unwrap() {
-            return Ok((Arc::clone(conn), sql.clone(), params.clone()));
+            return Ok((ObjRef::clone(conn), sql.clone(), params.to_vec()));
         }
     }
     Err("Expected SQLiteCommand".into())
@@ -565,7 +564,7 @@ fn exec_reader(arg: Option<&Value>) -> Result<Option<Value>, String> {
 
     Ok(Some(Value::obj(ObjData::SqliteReader {
         columns,
-        rows: rows_out,
+        rows: Box::new(rows_out),
         index: -1,
     })))
 }

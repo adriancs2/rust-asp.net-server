@@ -1,18 +1,33 @@
 //! System.Decimal: a scaled 128-bit integer that keeps its scale, as .NET does.
 use std::cmp::Ordering;
 
+/// 96 bits of magnitude and one word with sign and scale, the layout of .NET.
 #[derive(Debug, Clone, Copy)]
-pub struct Decimal {
-    pub mant: i128,
-    pub scale: u32,
-}
+pub struct Decimal([u32; 4]);
 
 const MAX: i128 = 79_228_162_514_264_337_593_543_950_335;
 
 impl Decimal {
-    pub fn new(mant: i128, scale: u32) -> Self {
-        Decimal { mant, scale }
+    /// Digits that do not fit are rounded away, half away from zero.
+    pub fn new(mut mant: i128, mut scale: u32) -> Self {
+        while (mant.abs() > MAX || scale > 28) && scale > 0 {
+            let r = mant % 10;
+            mant /= 10;
+            scale -= 1;
+            if mant.abs() <= MAX && scale <= 28 && r.abs() >= 5 {
+                mant += r.signum();
+            }
+        }
+        let m = mant.unsigned_abs().min(MAX as u128);
+        Decimal([m as u32, (m >> 32) as u32, (m >> 64) as u32, scale | ((mant < 0) as u32) << 31])
     }
+
+    pub fn mant(&self) -> i128 {
+        let m = (self.0[0] as i128) | (self.0[1] as i128) << 32 | (self.0[2] as i128) << 64;
+        if self.0[3] >> 31 != 0 { -m } else { m }
+    }
+
+    pub fn scale(&self) -> u32 { self.0[3] & 0xFF }
 
     pub fn from_f64(v: f64) -> Self {
         // .NET keeps 15 significant digits when it converts from double.
@@ -42,29 +57,17 @@ impl Decimal {
             mant = mant.checked_mul(10)?;
             scale += 1;
         }
-        Some(Decimal::new(if neg { -mant } else { mant }, scale as u32).fit())
-    }
-
-    fn fit(mut self) -> Self {
-        while (self.mant.abs() > MAX || self.scale > 28) && self.scale > 0 {
-            let r = self.mant % 10;
-            self.mant /= 10;
-            self.scale -= 1;
-            if self.mant.abs() <= MAX && self.scale <= 28 && r.abs() >= 5 {
-                self.mant += r.signum();
-            }
-        }
-        self
+        Some(Decimal::new(if neg { -mant } else { mant }, scale as u32))
     }
 
     fn align(a: Self, b: Self) -> (i128, i128, u32) {
-        let s = a.scale.max(b.scale);
-        (a.mant.saturating_mul(10i128.pow(s - a.scale)), b.mant.saturating_mul(10i128.pow(s - b.scale)), s)
+        let s = a.scale().max(b.scale());
+        (a.mant().saturating_mul(10i128.pow(s - a.scale())), b.mant().saturating_mul(10i128.pow(s - b.scale())), s)
     }
 
     pub fn add(self, o: Self) -> Self {
         let (a, b, s) = Self::align(self, o);
-        Decimal::new(a + b, s).fit()
+        Decimal::new(a + b, s)
     }
 
     pub fn sub(self, o: Self) -> Self {
@@ -72,15 +75,15 @@ impl Decimal {
     }
 
     pub fn neg(self) -> Self {
-        Decimal::new(-self.mant, self.scale)
+        Decimal::new(-self.mant(), self.scale())
     }
 
     pub fn mul(self, o: Self) -> Self {
-        Decimal::new(self.mant.saturating_mul(o.mant), self.scale + o.scale).fit()
+        Decimal::new(self.mant().saturating_mul(o.mant()), self.scale() + o.scale())
     }
 
     pub fn div(self, o: Self) -> Option<Self> {
-        if o.mant == 0 {
+        if o.mant() == 0 {
             return None;
         }
         let (mut a, b, _) = Self::align(self, o);
@@ -114,19 +117,19 @@ impl Decimal {
     }
 
     pub fn trunc(self) -> i128 {
-        self.mant / 10i128.pow(self.scale)
+        self.mant() / 10i128.pow(self.scale())
     }
 
     /// Rounds to `digits` decimals; `even` selects banker's rounding (Math.Round), otherwise away from zero.
     pub fn round(self, digits: u32, even: bool) -> Self {
-        if self.scale <= digits {
+        if self.scale() <= digits {
             return self;
         }
-        let p = 10i128.pow(self.scale - digits);
-        let (mut q, r) = (self.mant / p, self.mant % p);
+        let p = 10i128.pow(self.scale() - digits);
+        let (mut q, r) = (self.mant() / p, self.mant() % p);
         let twice = (r * 2).abs();
         if twice > p || twice == p && (!even || q % 2 != 0) {
-            q += self.mant.signum();
+            q += self.mant().signum();
         }
         Decimal::new(q, digits)
     }
@@ -134,10 +137,10 @@ impl Decimal {
 
 impl std::fmt::Display for Decimal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let digits = self.mant.unsigned_abs().to_string();
-        let s = self.scale as usize;
+        let digits = self.mant().unsigned_abs().to_string();
+        let s = self.scale() as usize;
         let padded = if digits.len() <= s { format!("{}{}", "0".repeat(s + 1 - digits.len()), digits) } else { digits };
-        let sign = if self.mant < 0 { "-" } else { "" };
+        let sign = if self.mant() < 0 { "-" } else { "" };
         let (i, d) = padded.split_at(padded.len() - s);
         if s == 0 { write!(f, "{}{}", sign, i) } else { write!(f, "{}{}.{}", sign, i, d) }
     }

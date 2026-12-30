@@ -30,15 +30,24 @@ pub struct Page {
     pub path: String,
     pub directive: HashMap<String, String>, // keys in lower case
     pub registers: HashMap<String, String>, // prefix:name -> user control path
-    pub namespaces: Vec<(String, String)>,  // prefix -> namespace
+    pub namespaces: Vec<(String, String, String)>,  // prefix, namespace, optional assembly
     pub nodes: Vec<Node>,
+    pub script: Arc<Vec<super::expr::Func>>, // methods of <script runat="server">
+}
+
+/// What the parser has to know about the classes of the application.
+pub trait Classes {
+    /// (class, assembly hint) -> framework base class, whether child tags are properties, class name as declared
+    fn class(&mut self, name: &str, assembly: &str) -> Option<(String, bool, String)>;
+    /// A property of an application class: (declared name, type with its arguments)
+    fn property(&mut self, class: &str, name: &str) -> Option<(String, String)>;
 }
 
 pub struct Parser<'a> {
     src: &'a str,
     pos: usize,
     page: Page,
-    is_class: &'a dyn Fn(&str) -> Option<(String, bool)>, // user class -> framework base class, children are properties
+    classes: &'a mut dyn Classes,
     stops: Vec<String>,
 }
 
@@ -159,8 +168,9 @@ fn read_tag(s: &str) -> Option<(String, Vec<(String, String)>, bool, usize)> {
     }
 }
 
-pub fn parse(path: &str, src: &str, config_tags: &[(String, String)], is_class: &dyn Fn(&str) -> Option<(String, bool)>) -> Result<Page, String> {
-    let mut p = Parser { src: src.trim_start_matches('\u{feff}'), pos: 0, page: Page { path: path.into(), namespaces: config_tags.to_vec(), ..Default::default() }, is_class, stops: vec![] };
+pub fn parse(path: &str, src: &str, config_tags: &[(String, String)], classes: &mut dyn Classes) -> Result<Page, String> {
+    let namespaces = config_tags.iter().map(|(p, n)| (p.clone(), n.clone(), String::new())).collect();
+    let mut p = Parser { src: src.trim_start_matches('\u{feff}'), pos: 0, page: Page { path: path.into(), namespaces, ..Default::default() }, classes, stops: vec![] };
     let nodes = p.content("")?;
     p.page.nodes = nodes;
     Ok(p.page)
@@ -172,7 +182,7 @@ impl<'a> Parser<'a> {
         crate::vm::throw("System.Web.HttpParseException", format!("{} ({}, line {})", msg, self.page.path, line))
     }
 
-    fn resolve(&self, prefix: &str, name: &str) -> Option<(String, String)> {
+    fn resolve(&mut self, prefix: &str, name: &str) -> Option<(String, String)> {
         let key = format!("{}:{}", prefix, name).to_ascii_lowercase();
         if let Some(src) = self.page.registers.get(&key) {
             return Some(("System.Web.UI.UserControl".into(), src.clone()));
@@ -180,11 +190,26 @@ impl<'a> Parser<'a> {
         if prefix.eq_ignore_ascii_case("asp") {
             return types::by_tag(name).map(|t| (t.name.clone(), String::new()));
         }
-        self.page.namespaces.iter().filter(|n| n.0.eq_ignore_ascii_case(prefix)).map(|n| format!("{}.{}", n.1, name)).find(|c| (self.is_class)(c).is_some() || types::get(c).is_some()).map(|c| (c, String::new()))
+        let candidates: Vec<(String, String)> = self
+            .page
+            .namespaces
+            .iter()
+            .filter(|n| n.0.eq_ignore_ascii_case(prefix))
+            .map(|n| (format!("{}.{}", n.1, name), n.2.clone()))
+            .collect();
+        for (c, asm) in candidates {
+            if let Some(k) = self.classes.class(&c, &asm) {
+                return Some((k.2, String::new()));
+            }
+            if types::get(&c).is_some() {
+                return Some((c, String::new()));
+            }
+        }
+        None
     }
 
-    fn base(&self, class: &str) -> String {
-        (self.is_class)(class).map(|c| c.0).unwrap_or_else(|| class.to_string())
+    fn base(&mut self, class: &str) -> String {
+        self.classes.class(class, "").map(|c| c.0).unwrap_or_else(|| class.to_string())
     }
 
     fn directive(&mut self, body: &str) {
@@ -198,7 +223,7 @@ impl<'a> Parser<'a> {
             }
             "register" => {
                 if get("Src").is_empty() {
-                    self.page.namespaces.push((get("TagPrefix"), get("Namespace")));
+                    self.page.namespaces.push((get("TagPrefix"), get("Namespace"), get("Assembly")));
                 } else {
                     self.page.registers.insert(format!("{}:{}", get("TagPrefix"), get("TagName")).to_ascii_lowercase(), get("Src"));
                 }
@@ -239,6 +264,9 @@ impl<'a> Parser<'a> {
                 }
                 flush!();
                 out.push(match kind {
+                    // ASP.NET allows white space in front of the mark.
+                    c if c.is_whitespace() && body.trim_start().starts_with('=') => Node::Expr(body.trim_start()[1..].trim().into()),
+                    c if c.is_whitespace() && body.trim_start().starts_with(':') => Node::Encoded(body.trim_start()[1..].trim().into()),
                     '=' => Node::Expr(body[1..].trim().into()),
                     ':' => Node::Encoded(body[1..].trim().into()),
                     '#' => Node::Bind(body[1..].trim().into()),
@@ -269,6 +297,15 @@ impl<'a> Parser<'a> {
                         let server = attrs.iter().any(|a| a.0.eq_ignore_ascii_case("runat") && a.1.eq_ignore_ascii_case("server"));
                         let in_head = parent.eq_ignore_ascii_case("head") && matches!(name.to_ascii_lowercase().as_str(), "title" | "link" | "meta");
                         let in_select = parent.eq_ignore_ascii_case("select") && name.eq_ignore_ascii_case("option");
+                        if server && name.eq_ignore_ascii_case("script") && !closed {
+                            let Some(e) = rest.to_ascii_lowercase().find("</script>") else { return self.err("The script block is not closed.".into()) };
+                            let more = match super::expr::parse_script(&rest[len..e]) { Ok(m) => m, Err(m) => return self.err(m) };
+                            let mut all = (*self.page.script).clone();
+                            all.extend(more);
+                            self.page.script = Arc::new(all);
+                            self.pos += e + "</script>".len();
+                            continue;
+                        }
                         if server || in_head || in_select {
                             flush!();
                             self.pos += len;
@@ -316,7 +353,7 @@ impl<'a> Parser<'a> {
         let flags = types::get(&base).map(|t| t.flags.clone()).unwrap_or_default();
         self.stops.push(name.clone());
         // Child tags of objects that are not controls are always properties.
-        let as_props = (self.is_class)(&class).map(|c| c.1).unwrap_or(flags.contains('p')) || !types::is_a(&base, "System.Web.UI.Control");
+        let as_props = self.classes.class(&class, "").map(|c| c.1).unwrap_or(flags.contains('p')) || !types::is_a(&base, "System.Web.UI.Control");
         tag.children = if as_props { self.properties(&name, &base, &class)? } else { self.content(&name)? };
         self.stops.pop();
         Ok(tag)
@@ -358,13 +395,13 @@ impl<'a> Parser<'a> {
             }
             // A property of the parent control
             let prop = types::prop(base, &name);
-            let user_template = prop.is_none() && !class.is_empty() && class != base && name.ends_with("Template");
-            let Some(ty) = prop.map(|p| p.ty.clone()).or(user_template.then(|| "System.Web.UI.ITemplate".to_string())) else {
+            let own = if prop.is_none() && !class.is_empty() && class != base { self.classes.property(class, &name) } else { None };
+            let Some(ty) = prop.map(|p| p.ty.clone()).or(own.map(|p| p.1)) else {
                 return self.err(format!("Type '{}' does not have a public property named '{}'.", class, name));
             };
             let mut tag = Tag { name: name.clone(), attrs, ..Default::default() };
             if !closed {
-                tag.children = if ty == "System.Web.UI.ITemplate" || ty == "System.String" { self.content(&name)? } else { self.properties(&name, &ty, "")? };
+                tag.children = if ty == "System.Web.UI.ITemplate" || ty == "System.String" { self.content(&name)? } else { let base = self.base(crate::metadata::strip_args(&ty)); self.properties(&name, &base, crate::metadata::strip_args(&ty))? };
             }
             out.push(Node::Tag(Arc::new(tag)));
         }

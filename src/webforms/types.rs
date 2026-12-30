@@ -1,6 +1,6 @@
 //! Class-by-class description of the Web Forms framework (generated from the real assemblies, see
 //! `tools/export-framework-types.ps1`). Property defaults, enum members and inheritance all come from here.
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 use std::sync::OnceLock;
 
 use crate::value::Value;
@@ -31,7 +31,7 @@ static SHORT: OnceLock<HashMap<String, String>> = OnceLock::new();
 
 pub fn all() -> &'static HashMap<String, Type> {
     TYPES.get_or_init(|| {
-        let mut map = HashMap::new();
+        let mut map = HashMap::default();
         let mut cur: Option<Type> = None;
         for line in include_str!("types.txt").lines() {
             let (kind, rest) = line.split_at(line.len().min(2));
@@ -105,7 +105,7 @@ pub fn get(name: &str) -> Option<&'static Type> {
 /// Finds a control class by its tag name: `textbox` -> `System.Web.UI.WebControls.TextBox`.
 pub fn by_tag(tag: &str) -> Option<&'static Type> {
     let map = SHORT.get_or_init(|| {
-        let mut m = HashMap::new();
+        let mut m = HashMap::default();
         for ns in ["System.Web.UI.WebControls.Expressions", "System.Web.UI", "System.Web.UI.WebControls.WebParts", "System.Web.UI.WebControls"] {
             for t in all().values() {
                 if let Some(short) = t.name.strip_prefix(ns).and_then(|s| s.strip_prefix('.')) {
@@ -138,18 +138,76 @@ pub fn is_a(ty: &str, target: &str) -> bool {
         return true;
     }
     chain(ty).any(|t| t.name == target || t.interfaces.iter().any(|i| i == target || is_a(i, target)))
-        || exception_base(ty).map(|b| is_a(b, target)).unwrap_or(false)
+        || builtin_base(ty).map(|b| is_a(b, target)).unwrap_or(false)
 }
 
-fn exception_base(ty: &str) -> Option<&'static str> {
+fn builtin_base(ty: &str) -> Option<&'static str> {
     match ty {
-        "Newtonsoft.Json.JsonException" | "System.Data.SQLite.SQLiteException" => Some("System.Exception"),
+        "Newtonsoft.Json.JsonException" | "System.Data.SQLite.SQLiteException" | "System.Data.SqlClient.SqlException" => Some("System.Exception"),
+        "System.Data.SqlClient.SqlClientFactory" => Some("System.Data.Common.DbProviderFactory"),
+        "System.Data.SqlClient.SqlConnection" => Some("System.Data.Common.DbConnection"),
+        "System.Data.SqlClient.SqlCommand" => Some("System.Data.Common.DbCommand"),
+        "System.Data.SqlClient.SqlDataReader" => Some("System.Data.Common.DbDataReader"),
+        "System.Data.SqlClient.SqlParameter" => Some("System.Data.Common.DbParameter"),
+        "System.Data.SqlClient.SqlParameterCollection" => Some("System.Data.Common.DbParameterCollection"),
+        "System.Data.SqlClient.SqlTransaction" => Some("System.Data.Common.DbTransaction"),
+        "System.Data.SqlClient.SqlDataAdapter" => Some("System.Data.Common.DbDataAdapter"),
+        "System.Data.SqlClient.SqlConnectionStringBuilder" => Some("System.Data.Common.DbConnectionStringBuilder"),
+        "System.Xml.Linq.XElement" | "System.Xml.Linq.XDocument" => Some("System.Xml.Linq.XContainer"),
+        "System.Xml.Linq.XContainer" | "System.Xml.Linq.XText" | "System.Xml.Linq.XComment" => Some("System.Xml.Linq.XNode"),
+        "System.Xml.Linq.XNode" | "System.Xml.Linq.XAttribute" => Some("System.Xml.Linq.XObject"),
+        "System.Data.Common.DbDataReader" => Some("System.Data.IDataReader"),
+        "System.Data.IDataReader" => Some("System.Data.IDataRecord"),
+        "System.Data.Common.DbConnection" => Some("System.Data.IDbConnection"),
+        "System.Data.Common.DbCommand" => Some("System.Data.IDbCommand"),
+        "System.Data.Common.DbParameter" => Some("System.Data.IDbDataParameter"),
+        "System.Data.IDbDataParameter" => Some("System.Data.IDataParameter"),
+        "System.Data.Common.DbTransaction" => Some("System.Data.IDbTransaction"),
+        "System.Data.Common.DbDataAdapter" => Some("System.Data.IDbDataAdapter"),
+        "System.Web.UI.CompiledTemplate" => Some("System.Web.UI.CompiledTemplateBuilder"),
+        "System.Xml.XmlElement" => Some("System.Xml.XmlLinkedNode"),
+        "System.Xml.XmlLinkedNode" | "System.Xml.XmlAttribute" | "System.Xml.XmlDocument" | "System.Xml.XmlDocumentFragment" => Some("System.Xml.XmlNode"),
+        "System.Xml.XmlText" | "System.Xml.XmlComment" | "System.Xml.XmlCDataSection" | "System.Xml.XmlWhitespace" => Some("System.Xml.XmlCharacterData"),
+        "System.Xml.XmlCharacterData" | "System.Xml.XmlDeclaration" | "System.Xml.XmlProcessingInstruction" => Some("System.Xml.XmlLinkedNode"),
+        "System.Xml.XmlNode" | "System.Xml.XPath.XPathDocument" => Some("System.Xml.XPath.IXPathNavigable"),
+        "System.Xml.XmlTextReader" | "System.Xml.XmlNodeReader" => Some("System.Xml.XmlReader"),
+        "System.Xml.XmlTextWriter" => Some("System.Xml.XmlWriter"),
+        "System.Xml.XmlAttributeCollection" => Some("System.Xml.XmlNamedNodeMap"),
+        "System.Web.HttpContextWrapper" => Some("System.Web.HttpContextBase"),
+        "System.Web.HttpRequestWrapper" => Some("System.Web.HttpRequestBase"),
+        "System.Web.HttpResponseWrapper" => Some("System.Web.HttpResponseBase"),
+        "System.Web.HttpServerUtilityWrapper" => Some("System.Web.HttpServerUtilityBase"),
+        "System.Web.HttpSessionStateWrapper" => Some("System.Web.HttpSessionStateBase"),
+        "System.IO.FileStream" | "System.IO.MemoryStream" => Some("System.IO.Stream"),
+        "System.IO.StreamReader" => Some("System.IO.TextReader"),
+        "System.Net.Http.StringContent" | "System.Net.Http.FormUrlEncodedContent" => Some("System.Net.Http.ByteArrayContent"),
+        "System.Net.Http.MultipartFormDataContent" => Some("System.Net.Http.MultipartContent"),
+        "System.Net.Http.ByteArrayContent" | "System.Net.Http.StreamContent" | "System.Net.Http.MultipartContent" => Some("System.Net.Http.HttpContent"),
+        "System.Net.Http.MessageProcessingHandler" => Some("System.Net.Http.DelegatingHandler"),
+        "System.Net.Http.DelegatingHandler" | "System.Net.Http.HttpClientHandler" => Some("System.Net.Http.HttpMessageHandler"),
+        "System.Net.Http.HttpClient" => Some("System.Net.Http.HttpMessageInvoker"),
+        "System.Net.Http.HttpRequestException" => Some("System.Exception"),
+        "System.Net.Http.Headers.MediaTypeWithQualityHeaderValue" => Some("System.Net.Http.Headers.MediaTypeHeaderValue"),
+        "System.Net.Http.Headers.HttpRequestHeaders" | "System.Net.Http.Headers.HttpResponseHeaders" | "System.Net.Http.Headers.HttpContentHeaders" => Some("System.Net.Http.Headers.HttpHeaders"),
+        "System.Configuration.ConfigurationSection" | "System.Configuration.ConfigurationElementCollection" => Some("System.Configuration.ConfigurationElement"),
+        "System.Web.Routing.Route" => Some("System.Web.Routing.RouteBase"),
+        "System.Web.Security.FormsIdentity" | "System.Security.Principal.GenericIdentity" => Some("System.Security.Principal.IIdentity"),
+        "System.Security.Principal.GenericPrincipal" => Some("System.Security.Principal.IPrincipal"),
+        "System.Web.HttpTaskAsyncHandler" => Some("System.Web.IHttpAsyncHandler"),
+        "System.Web.IHttpAsyncHandler" => Some("System.Web.IHttpHandler"),
+        "System.Reflection.TypeInfo" => Some("System.Type"),
+        "System.Type" => Some("System.Reflection.MemberInfo"),
+        "System.Drawing.Bitmap" => Some("System.Drawing.Image"),
+        "System.IO.Compression.GZipStream" | "System.IO.Compression.DeflateStream" => Some("System.IO.Stream"),
+        "System.Reflection.MethodInfo" | "System.Reflection.ConstructorInfo" => Some("System.Reflection.MethodBase"),
+        "System.Reflection.MethodBase" | "System.Reflection.PropertyInfo" | "System.Reflection.FieldInfo" | "System.Reflection.EventInfo" => Some("System.Reflection.MemberInfo"),
+        "System.Reflection.MemberInfo" | "System.Reflection.ParameterInfo" | "System.Reflection.Assembly" | "System.Reflection.Module" => Some("System.Reflection.ICustomAttributeProvider"),
         _ => None,
     }
 }
 
 pub fn is_enum(ty: &str) -> bool {
-    get(ty).map(|t| t.flags.contains('e')).unwrap_or(false)
+    get(ty).map(|t| t.flags.split('=').next().unwrap_or("").contains('e')).unwrap_or(false)
 }
 
 pub fn enum_name(ty: &str, value: i64) -> Option<&'static str> {

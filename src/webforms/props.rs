@@ -20,8 +20,8 @@ pub fn convert_text(vm: &mut Vm, s: &str, ty: &str, name: &str) -> R<Value> {
     let fail = |ty: &str| throw("System.Web.HttpParseException", format!("Cannot create an object of type '{}' from its string representation '{}' for the '{}' property.", ty, s, name));
     Ok(match ty {
         "System.String" | "System.Object" | "System.Drawing.Color" | "System.Char" => Value::str(s),
-        "System.Web.UI.WebControls.Unit" => Value::Str(unit(s)),
-        "System.Web.UI.WebControls.FontUnit" => Value::Str(if s.parse::<f64>().is_ok() { format!("{}pt", s) } else { s.into() }),
+        "System.Web.UI.WebControls.Unit" => Value::str(unit(s)),
+        "System.Web.UI.WebControls.FontUnit" => Value::Str(if s.parse::<f64>().is_ok() { format!("{}pt", s).into() } else { s.into() }),
         "System.String[]" => Value::array("System.String", s.split(',').map(|x| Value::str(x.trim())).collect()),
         "System.TimeSpan" => Value::str(s),
         _ if vm.is_enum(ty) => match types::enum_value(ty, s).or_else(|| vm.parse_as(s, ty).ok().map(|v| v.as_i64())) {
@@ -69,10 +69,10 @@ fn user_setter(vm: &Vm, ty: &str, name: &str) -> Option<(String, usize, usize)> 
         if let Some(&asm_id) = vm.type_to_asm.get(&cur) {
             let asm = &vm.assemblies[asm_id];
             if let Some(p) = asm.properties.iter().find(|p| p.0 == cur && p.1.eq_ignore_ascii_case(name)) {
-                return asm.find_method(&cur, &format!("set_{}", p.1)).map(|m| (p.1.clone(), asm_id, m));
+                return asm.find_method(&cur, &format!("set_{}", p.1)).map(|m| (p.1.to_string(), asm_id, m));
             }
         }
-        cur = vm.base_of(&cur)?;
+        cur = vm.base_of(&cur)?.to_string();
     }
     None
 }
@@ -100,7 +100,7 @@ pub fn set_value(vm: &mut Vm, c: &Value, name: &str, v: Value) -> R<()> {
     let ty = vm.type_name(c);
     if let Some((n, asm_id, m)) = vm.is_user_type(&ty).then(|| user_setter(vm, &ty, name)).flatten() {
         let pt = vm.assemblies[asm_id].method_defs[m].sig.param_types[0].clone();
-        let v = if pt == "System.String" { Value::Str(vm.to_s(&v)?) } else { vm.convert(&v, &pt)? };
+        let v = if pt == "System.String" { Value::str(vm.to_s(&v)?) } else { vm.convert(&v, &pt)? };
         return vm.call_method(c, &format!("set_{}", n), vec![v]).map(|_| ());
     }
     if let Some((first, rest)) = name.split_once('-') {
@@ -112,7 +112,7 @@ pub fn set_value(vm: &mut Vm, c: &Value, name: &str, v: Value) -> R<()> {
     match types::prop(&c.ftype(), name) {
         Some(p) => {
             let v = match p.ty.as_str() {
-                "System.String" => Value::Str(if v.is_null() { String::new() } else { vm.to_s(&v)? }),
+                "System.String" => Value::Str(if v.is_null() { String::new().into() } else { vm.to_s(&v)?.into() }),
                 "System.Object" => v,
                 "System.Boolean" => if v.is_null() { Value::Bool(false) } else { vm.convert(&v, "System.Boolean")? },
                 t if v.is_str() => { let s = v.to_display_string(); convert_text(vm, &s, t, &p.name)? }
@@ -155,9 +155,10 @@ pub fn collection(vm: &mut Vm, c: &Value, name: &str) -> Value {
         _ => {}
     }
     c.setf(&key, v.clone());
-    if c.f("$$track").as_bool() {
+    // Other collections, such as Controls, refer back to the whole tree and are never saved here.
+    if c.f("$$track").as_bool() && tree::saved_object(&ty) {
         // Created after tracking started: compare against an untouched object when saving.
-        c.f("$$snap").map(|m| m.set(Value::Str(key), Value::Str(super::state::to_json(&v).to_string())));
+        c.f("$$snap").map(|m| m.set(Value::str(key), Value::str(super::state::to_json(&v).to_string())));
     }
     let _ = vm;
     v
@@ -196,9 +197,9 @@ pub fn collection_method(vm: &mut Vm, coll: &Value, name: &str, a: &[Value]) -> 
     let range = || Some(throw("System.ArgumentOutOfRangeException", "Specified argument was out of the range of valid values.\r\nParameter name: index"));
     // Dictionaries: Attributes, Style, ViewState
     if coll.map(|_| ()).is_some() {
-        let key = |v: Value| match v { Value::I4(n) if short(coll) == "CssStyleCollection" => Value::Str(css_name(n)), v => v };
+        let key = |v: Value| match v { Value::I4(n) if short(coll) == "CssStyleCollection" => Value::str(css_name(n)), v => v };
         let v = match name {
-            "get_Item" => { if short(coll) == "AttributeCollection" && arg(0).to_display_string().eq_ignore_ascii_case("style") { return Some(Ok(Value::Str(style_text(&coll.f("$$owner").get("Style"))))); } coll.map(|m| m.get(&key(arg(0)))).flatten().unwrap_or(Value::Null) }
+            "get_Item" => { if short(coll) == "AttributeCollection" && arg(0).to_display_string().eq_ignore_ascii_case("style") { return Some(Ok(Value::str(style_text(&coll.f("$$owner").get("Style"))))); } coll.map(|m| m.get(&key(arg(0)))).flatten().unwrap_or(Value::Null) }
             "set_Item" | "Add" => {
                 if short(coll) == "AttributeCollection" && arg(0).to_display_string().eq_ignore_ascii_case("style") { let s = collection(vm, &coll.f("$$owner"), "Style"); parse_style(&s, &arg(1).to_display_string()); return Some(Ok(Value::Null)); }
                 if arg(1).is_null() && short(coll) != "StateBag" { coll.map(|m| m.remove(&key(arg(0)))); } else { coll.map(|m| m.set(key(arg(0)), arg(1))); }
@@ -209,7 +210,7 @@ pub fn collection_method(vm: &mut Vm, coll: &Value, name: &str, a: &[Value]) -> 
             "get_Count" => Value::I4(coll.map(|m| m.len())? as i32),
             "get_Keys" => Value::list(coll.map(|m| m.pairs().into_iter().map(|p| p.0).collect())?),
             "GetEnumerator" => Value::obj(ObjData::Enumerator { items: coll.map(|m| m.pairs().into_iter().map(|p| args("System.Collections.DictionaryEntry", &[("Key", p.0), ("Value", p.1)])).collect())?, index: -1 }),
-            "get_Value" => Value::Str(style_text(coll)),
+            "get_Value" => Value::str(style_text(coll)),
             "set_Value" => { coll.map(|m| m.clear()); parse_style(coll, &arg(0).to_display_string()); Value::Null }
             "get_CssStyle" => collection(vm, &coll.f("$$owner"), "Style"),
             "SetItemDirty" | "SetDirty" => Value::Null,
@@ -309,11 +310,16 @@ pub fn get(vm: &mut Vm, c: &Value, name: &str) -> Option<R<Value>> {
     let sh = short(c);
     if types::is_a(&ty, "System.Web.UI.Control") {
         match name {
-            "ClientID" => return ok(Value::Str(client_id(c))),
-            "UniqueID" => return ok(Value::Str(unique_id(c))),
+            "ClientID" => return ok(Value::str(client_id(c))),
+            "UniqueID" => return ok(Value::str(unique_id(c))),
             "ID" => return ok(match c.get("ID") { Value::Str(s) if s.is_empty() => Value::Null, v => v }),
             "Page" => { let p = page_root(c); return ok(if p.is_null() { vm.web.page.clone() } else { p }); }
             "Parent" => return ok(c.f("$$parent")),
+            "TemplateSourceDirectory" | "AppRelativeTemplateSourceDirectory" | "AppRelativeVirtualPath" => {
+                let Some(p) = template_file(c) else { return ok(Value::str("")) };
+                let dir = p.rsplit_once('/').map(|x| x.0).unwrap_or("");
+                return ok(Value::Str(match name { "AppRelativeVirtualPath" => format!("~{}", p).into(), "TemplateSourceDirectory" => if dir.is_empty() { "/".into() } else { dir.to_string().into() }, _ => format!("~{}/", dir).into() }));
+            }
             "NamingContainer" | "BindingContainer" => return ok(c.f("$$nc")),
             "TemplateControl" => return ok(c.f("$$tc")),
             "Visible" => return b(tree::visible(c)),
@@ -323,7 +329,7 @@ pub fn get(vm: &mut Vm, c: &Value, name: &str) -> Option<R<Value>> {
             "IsTrackingViewState" => return b(c.f("$$track").as_bool()),
             "ControlStyle" => return ok(c.clone()),
             "ControlStyleCreated" | "HasAttributes" => return b(true),
-            "TagKey" | "TagName" if types::is_a(&ty, "System.Web.UI.WebControls.WebControl") => return ok(if name == "TagKey" { c.get(name) } else { Value::Str(super::render::tag_of(c)) }),
+            "TagKey" | "TagName" if types::is_a(&ty, "System.Web.UI.WebControls.WebControl") => return ok(if name == "TagKey" { c.get(name) } else { Value::str(super::render::tag_of(c)) }),
             "Style" if types::is_a(&ty, "System.Web.UI.WebControls.WebControl") || types::is_a(&ty, "System.Web.UI.HtmlControls.HtmlControl") => return ok(collection(vm, c, "Style")),
             "Request" | "Response" | "Server" | "Session" | "Application" | "Cache" | "User" | "Context" if !c.has(name) => return Some(super::services::intrinsic(vm, name)),
             "ClientScript" => return ok(Value::managed("System.Web.UI.ClientScriptManager")),
@@ -350,18 +356,26 @@ pub fn get(vm: &mut Vm, c: &Value, name: &str) -> Option<R<Value>> {
         match name {
             "SelectedIndex" => { let s = selected(c); return ok(Value::I4(match s { Some(i) => i as i32, None if matches!(sh.as_str(), "DropDownList" | "HtmlSelect") && !list_items(c).is_empty() && !(sh == "HtmlSelect" && c.gb("Multiple")) => { select_only(c, Some(0)); 0 } None => -1 })); }
             "SelectedItem" => { let _ = get(vm, c, "SelectedIndex"); return ok(selected(c).map(|i| list_items(c)[i].clone()).unwrap_or(Value::Null)); }
-            "SelectedValue" | "Text" | "Value" => { let _ = get(vm, c, "SelectedIndex"); return ok(selected(c).map(|i| Value::Str(item_text(&list_items(c)[i], "Value"))).unwrap_or(Value::str(""))); }
+            "SelectedValue" | "Text" | "Value" => { let _ = get(vm, c, "SelectedIndex"); return ok(selected(c).map(|i| Value::str(item_text(&list_items(c)[i], "Value"))).unwrap_or(Value::str(""))); }
             _ => {}
         }
     }
     match (sh.as_str(), name) {
-        ("ListItem", "Text" | "Value") => return ok(Value::Str(item_text(c, name))),
+        ("ListItem", "Text" | "Value") => return ok(Value::str(item_text(c, name))),
+        ("UpdatePanel", "ContentTemplateContainer") => {
+            // Markup builds it from the template; code gets an empty one to fill.
+            if let Some(k) = kids(c).into_iter().next() { return ok(k); }
+            let holder = tree::new_control("System.Web.UI.Control");
+            if let Err(e) = add_child(vm, c, &holder, None) { return Some(Err(e)); }
+            c.setf("$$made", Value::Bool(true));
+            return ok(holder);
+        }
         ("FontInfo", "Name") => return ok(c.get("Names").items().first().cloned().unwrap_or(Value::str(""))),
         ("Calendar", "SelectedDate") => return ok(collection(vm, c, "SelectedDates").items().first().cloned().unwrap_or(Value::date(0))),
-        ("Calendar", "TodaysDate") if !c.has(name) => return ok(Value::date(crate::datetime::now_utc_ticks() / format::TICKS_PER_DAY * format::TICKS_PER_DAY)),
+        ("Calendar", "TodaysDate") if !c.has(name) => return ok(Value::date(crate::datetime::now_local_ticks() / format::TICKS_PER_DAY * format::TICKS_PER_DAY)),
         ("HtmlGenericControl" | "HtmlAnchor" | "HtmlTableCell" | "HtmlButton" | "HtmlTextArea" | "HtmlTitle", "InnerText" | "InnerHtml") | ("HtmlTextArea", "Value") => {
             let t: String = kids(c).iter().map(|k| k.gs("Text")).collect();
-            return ok(Value::Str(if name == "InnerHtml" { t } else { crate::xml::unescape(&t) }));
+            return ok(Value::Str(if name == "InnerHtml" { t.into() } else { crate::xml::unescape(&t).into() }));
         }
         _ => {}
     }
@@ -418,10 +432,11 @@ pub fn set(vm: &mut Vm, c: &Value, name: &str, v: Value) -> R<()> {
             let t = if name == "InnerHtml" { t } else { super::render::eh(&t) };
             tree::clear_children(c);
             add_child(vm, c, &tree::literal(t.as_str()), None)?;
-            tree::set_tracked(c, "InnerHtml", Value::Str(t));
+            tree::set_tracked(c, "InnerHtml", Value::str(t));
             return Ok(());
         }
         ("Page", "Title") => { c.set(name, v.clone()); return Ok(()); }
+        ("HtmlHead", "Title") => { vm.web.page.set(name, v.clone()); return Ok(()); }
         (_, "Parent" | "Page") => return Ok(()),
         _ => {}
     }
@@ -439,4 +454,13 @@ pub fn set(vm: &mut Vm, c: &Value, name: &str, v: Value) -> R<()> {
         // Styles report changes to view state through a comparison with their snapshot.
     }
     Ok(())
+}
+/// The file that declares a control: its own, or the one of its template control or parents.
+pub fn template_file(c: &Value) -> Option<String> {
+    let own = |c: &Value| Some(c.f("$$path").to_display_string()).filter(|p| !p.is_empty());
+    if c.has("AppRelativeVirtualPath") { return Some(c.gs("AppRelativeVirtualPath").trim_start_matches('~').to_string()); }
+    let mut path = own(c).or_else(|| own(&c.f("$$tc")));
+    let mut up = c.f("$$parent");
+    while path.is_none() && !up.is_null() { path = own(&up).or_else(|| own(&up.f("$$tc"))); up = up.f("$$parent"); }
+    path
 }

@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use super::types;
+use crate::text::Targs;
 use crate::value::Value;
 use crate::vm::{arith, Vm};
 
@@ -21,6 +22,29 @@ pub enum E {
     Is(Box<E>, String, bool),
     Assign(String, Box<E>, Box<E>),
     Step(Box<E>, char, bool),
+    /// Parameters and body. The lambda sees the variables as they are when it is created.
+    Lambda(Vec<String>, Arc<S>),
+    /// Element type (empty: inferred), items, length
+    Array(String, Vec<E>, Option<Box<E>>),
+    Init(Box<E>, Vec<Init>),
+    TypeOf(String),
+}
+
+/// One entry of an object or collection initializer
+#[derive(Debug, Clone)]
+pub enum Init {
+    Member(String, E),
+    Item(Vec<E>),
+    Index(E, E),
+}
+
+/// A method in `<script runat="server">`, or a @helper of a Razor view.
+#[derive(Debug, Clone)]
+pub struct Func {
+    pub name: String,
+    pub params: Vec<String>,
+    pub body: S,
+    pub helper: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -34,7 +58,9 @@ pub enum S {
     Block(Vec<S>),
     Break,
     Continue,
-    Return,
+    Return(Option<E>),
+    Using(Box<S>, Box<S>),
+    Throw(E),
     /// A markup segment between code blocks.
     Segment(usize),
 }
@@ -50,7 +76,7 @@ enum T {
     End,
 }
 
-const SEG: char = '\u{1}';
+pub const SEG: char = '\u{1}';
 
 fn lex(src: &str) -> Result<Vec<T>, String> {
     let c: Vec<char> = src.chars().collect();
@@ -106,10 +132,11 @@ fn lex(src: &str) -> Result<Vec<T>, String> {
                     s.push(x);
                 }
             }
-            out.push(if q == '\'' { T::Chr(s.chars().next().unwrap_or(' ')) } else { T::Str(s) });
+            // Bind('Name') may be written with single quotes; more than one character is no character.
+            out.push(if q == '\'' && s.chars().count() == 1 { T::Chr(s.chars().next().unwrap_or(' ')) } else { T::Str(s) });
         } else {
             let three: String = c[i..(i + 2).min(c.len())].iter().collect();
-            let op = if ["==", "!=", "<=", ">=", "&&", "||", "??", "++", "--", "+=", "-=", "*=", "/=", "?."].contains(&three.as_str()) { three } else { ch.to_string() };
+            let op = if ["==", "!=", "<=", ">=", "&&", "||", "??", "++", "--", "+=", "-=", "*=", "/=", "?.", "=>"].contains(&three.as_str()) { three } else { ch.to_string() };
             i += op.chars().count();
             out.push(T::Op(op));
         }
@@ -185,7 +212,10 @@ impl P {
             self.need(")")?;
             return Ok(S::For(init, c, step, Box::new(self.body()?)));
         }
-        for (w, s) in [("break", S::Break), ("continue", S::Continue), ("return", S::Return)] { if self.eat_word(w) { self.need(";")?; return Ok(s); } }
+        for (w, s) in [("break", S::Break), ("continue", S::Continue)] { if self.eat_word(w) { self.need(";")?; return Ok(s); } }
+        if self.eat_word("return") { if self.eat(";") { return Ok(S::Return(None)); } let e = self.expr()?; self.need(";")?; return Ok(S::Return(Some(e))); }
+        if self.eat_word("throw") { let e = self.expr()?; self.need(";")?; return Ok(S::Throw(e)); }
+        if self.eat_word("using") { self.need("(")?; let r = self.simple()?; self.need(")")?; return Ok(S::Using(Box::new(r), Box::new(self.body()?))); }
         let s = self.simple()?;
         self.need(";")?;
         Ok(s)
@@ -206,7 +236,48 @@ impl P {
         Ok(S::Expr(self.expr()?))
     }
 
+    /// `x => ...`, `(a, b) => ...` or `() => ...`; restores the position when it is something else.
+    fn lambda(&mut self) -> R<Option<E>> {
+        let start = self.i;
+        let mut names = Vec::new();
+        if let T::Id(n) = self.peek().clone() { self.i += 1; names.push(n); } else if self.eat("(") {
+            while !self.eat(")") {
+                let Ok(mut n) = self.id() else { self.i = start; return Ok(None) };
+                if let T::Id(m) = self.peek().clone() { self.i += 1; n = m; }
+                names.push(n);
+                if !self.eat(",") && !self.is(")") { self.i = start; return Ok(None); }
+            }
+        }
+        if !self.eat("=>") { self.i = start; return Ok(None); }
+        let body = if self.is("{") { self.stmt()? } else { S::Return(Some(self.expr()?)) };
+        Ok(Some(E::Lambda(names, Arc::new(body))))
+    }
+
+    fn creation(&mut self) -> R<E> {
+        if self.eat("[") { self.need("]")?; self.need("{")?; return Ok(E::Array(String::new(), self.args("}")?, None)); }
+        let t = self.ty().ok_or("Markup code: expected a type")?;
+        if let Some(el) = t.strip_suffix("[]") { self.need("{")?; return Ok(E::Array(el.into(), self.args("}")?, None)); }
+        if self.eat("[") {
+            let n = self.expr()?;
+            self.need("]")?;
+            let items = if self.eat("{") { self.args("}")? } else { vec![] };
+            return Ok(E::Array(t, items, Some(Box::new(n))));
+        }
+        let made = E::New(t, if self.eat("(") { self.args(")")? } else { vec![] });
+        if !self.eat("{") { return Ok(made); }
+        let mut list = Vec::new();
+        while !self.eat("}") {
+            if self.eat("{") { list.push(Init::Item(self.args("}")?)); }
+            else if self.eat("[") { let k = self.expr()?; self.need("]")?; self.need("=")?; list.push(Init::Index(k, self.expr()?)); }
+            else if matches!((self.peek(), self.t.get(self.i + 1)), (T::Id(_), Some(T::Op(o))) if o == "=") { let n = self.id()?; self.i += 1; list.push(Init::Member(n, self.expr()?)); }
+            else { list.push(Init::Item(vec![self.expr()?])); }
+            if !self.eat(",") { self.need("}")?; break; }
+        }
+        Ok(E::Init(Box::new(made), list))
+    }
+
     fn expr(&mut self) -> R<E> {
+        if let Some(l) = self.lambda()? { return Ok(l); }
         let c = self.bin(0)?;
         if self.eat("?") { let a = self.expr()?; self.need(":")?; let b = self.expr()?; return Ok(E::Cond(Box::new(c), Box::new(a), Box::new(b))); }
         for op in ["=", "+=", "-=", "*=", "/="] { if self.eat(op) { let v = self.expr()?; return Ok(E::Assign(op.trim_end_matches('=').into(), Box::new(c), Box::new(v))); } }
@@ -241,11 +312,12 @@ impl P {
         }
         let mut e = match self.next() {
             T::Num(n) => E::Lit(number(&n)?),
-            T::Str(s) => E::Lit(Value::Str(s)),
+            T::Str(s) => E::Lit(Value::str(s)),
             T::Chr(c) => E::Lit(Value::Char(c as u16)),
             T::Id(w) => match w.as_str() {
                 "true" => E::Lit(Value::Bool(true)), "false" => E::Lit(Value::Bool(false)), "null" => E::Lit(Value::Null),
-                "new" => { let t = self.ty().ok_or("Markup code: expected a type")?; self.need("(")?; E::New(t, self.args(")")?) }
+                "new" => self.creation()?,
+                "typeof" => { self.need("(")?; let t = self.ty().ok_or("Markup code: expected a type")?; self.need(")")?; E::TypeOf(t) }
                 _ => E::Id(w),
             },
             T::Op(o) if o == "(" => { let e = self.expr()?; self.need(")")?; e }
@@ -293,7 +365,42 @@ pub fn parse_blocks(parts: &[Result<String, usize>]) -> R<Vec<S>> {
     Ok(out)
 }
 
+/// `params` is the parameter list with its parentheses: `(string a, List<int> b)`.
+pub fn function(name: &str, params: &str, body: &str, helper: bool) -> R<Func> {
+    let mut p = P { t: lex(params)?, i: 0 };
+    p.need("(")?;
+    let mut names = Vec::new();
+    while !p.eat(")") {
+        for w in ["ref", "out", "params", "this"] { p.eat_word(w); }
+        p.ty().ok_or("Markup code: expected a parameter type")?;
+        names.push(p.id()?);
+        if p.eat("=") { p.expr()?; }
+        if !p.eat(",") { p.need(")")?; break; }
+    }
+    let mut b = P { t: lex(body)?, i: 0 };
+    Ok(Func { name: name.into(), params: names, body: b.stmt()?, helper })
+}
+
+/// The methods of a `<script runat="server">` block. Fields and properties are not supported.
+pub fn parse_script(src: &str) -> R<Vec<Func>> {
+    let mut p = P { t: lex(src)?, i: 0 };
+    let mut out = Vec::new();
+    while *p.peek() != T::End {
+        while ["public", "protected", "private", "internal", "static", "override", "virtual", "async", "new"].iter().any(|w| p.eat_word(w)) {}
+        p.ty().ok_or("Script block: expected a method")?;
+        let name = p.id()?;
+        if !p.eat("(") { return Err(format!("Script block: '{}' is not a method, and only methods are supported", name)); }
+        let mut params = Vec::new();
+        while !p.eat(")") { p.ty().ok_or("Script block: expected a parameter type")?; params.push(p.id()?); if !p.eat(",") { p.need(")")?; break; } }
+        let body = if p.eat("=>") { let e = p.expr()?; p.need(";")?; S::Return(Some(e)) } else { p.stmt()? };
+        out.push(Func { name, params, body, helper: false });
+    }
+    Ok(out)
+}
+
+#[derive(Default)]
 pub struct Scope {
+    pub ret: Value,
     pub this: Value,      // the page, user control or master page that owns the markup
     pub container: Value, // `Container` in data-binding expressions
     pub vars: Vec<(String, Value)>,
@@ -309,16 +416,26 @@ enum X {
 pub enum Flow { Next, Break, Continue, Return }
 
 fn builtin_type(n: &str) -> Option<&'static str> {
-    Some(match n { "string" => "System.String", "int" => "System.Int32", "bool" => "System.Boolean", "double" => "System.Double", "decimal" => "System.Decimal", "long" => "System.Int64", "object" => "System.Object", "char" => "System.Char", _ => return None })
+    Some(match n { "string" => "System.String", "int" => "System.Int32", "bool" => "System.Boolean", "double" => "System.Double", "decimal" => "System.Decimal", "long" => "System.Int64", "object" | "dynamic" => "System.Object", "char" => "System.Char", _ => return None })
 }
 
 impl Vm {
+    /// The type that a name in markup means. The answer stays the same until another assembly loads.
     pub fn find_type(&self, n: &str) -> Option<String> {
+        let key = crate::text::Name::new(n);
+        if let Some(t) = self.markup_types.borrow().get(&key) { return t.clone(); }
+        let t = self.search_type(n);
+        self.markup_types.borrow_mut().insert(key, t.clone());
+        t
+    }
+
+    fn search_type(&self, n: &str) -> Option<String> {
         if let Some(t) = builtin_type(n) { return Some(t.into()); }
         if self.is_user_type(n) || types::get(n).is_some() { return Some(n.into()); }
+        let end = format!(".{}", n);
         for asm in &self.assemblies {
-            if let Some(t) = asm.type_defs.iter().find(|t| t.full_name.ends_with(&format!(".{}", n))) {
-                return Some(t.full_name.clone());
+            if let Some(t) = asm.type_defs.iter().find(|t| t.full_name.ends_with(&end)) {
+                return Some(t.full_name.to_string());
             }
         }
         let short = n.strip_prefix("System.").unwrap_or(n);
@@ -328,6 +445,24 @@ impl Vm {
         }
         for ns in ["System.Web", "System.Web.UI", "System.Web.UI.WebControls", "System.Web.UI.HtmlControls", "System.Web.Security"] { let f = format!("{}.{}", ns, n); if types::get(&f).is_some() { return Some(f); } }
         None
+    }
+
+    /// A method of the script block or Razor view behind `this`.
+    fn script_func(&self, this: &Value, name: &str, argc: usize) -> Option<Func> {
+        let pick = |l: &[Func]| l.iter().find(|f| f.name == name && f.params.len() == argc).cloned();
+        this.f("$$script").as_native::<Vec<Func>>().and_then(|l| pick(&l)).or_else(|| this.f("$$razor").as_native::<super::razor::View>().and_then(|v| pick(&v.funcs)))
+    }
+
+    pub fn call_func(&mut self, this: &Value, f: &Func, args: Vec<Value>) -> R<Value> {
+        let mut s = Scope { this: this.clone(), vars: f.params.iter().cloned().zip(args).collect(), ..Default::default() };
+        if f.helper {
+            let view = this.f("$$razor").as_native::<super::razor::View>().ok_or("The view is gone")?;
+            let mut out = String::new();
+            self.exec(&f.body, &mut s, &mut |vm, i, s| view.emit(vm, i, s, &mut out))?;
+            return Ok(super::razor::html(out));
+        }
+        self.exec(&f.body, &mut s, &mut |_, _, _| Err("Markup is not possible here".into()))?;
+        Ok(s.ret)
     }
 
     fn resolve_x(&mut self, e: &E, s: &mut Scope) -> R<X> {
@@ -344,7 +479,20 @@ impl Vm {
                 X::Type(t) => {
                     if self.is_enum(&t) { let m = self.enum_members(&t); if let Some(x) = m.iter().find(|m| m.0 == *n) { return Ok(X::Val(Value::Enum(t.as_str().into(), x.1))); } }
                     if let Some(v) = crate::bcl::static_field(&t, n) { return Ok(X::Val(v)); }
-                    if self.is_user_type(&t) { self.ensure_cctor(&t)?; if let Some(v) = self.statics.get(&(t.clone(), n.clone())) { return Ok(X::Val(v.clone())); } let g = format!("get_{}", n); return Ok(X::Val(self.invoke_by_name(&t, &g, vec![])?.unwrap_or(Value::Null))); }
+                    if self.is_user_type(&t) {
+                        self.ensure_cctor(&t)?;
+                        if let Some(v) = self.statics.get(&((&t).into(), n.as_str().into())) { return Ok(X::Val(v.clone())); }
+                        let g = format!("get_{}", n);
+                        // A static property can come from a base class, which may be generic: ServiceLocator<IUsers, Users>.Instance.
+                        let mut cur = Some(t.clone());
+                        while let Some(c) = cur {
+                            let base = crate::metadata::strip_args(&c).to_string();
+                            if !self.is_user_type(&base) { break; }
+                            if let Some((a, m)) = self.find_method(&base, &g) { return Ok(X::Val(self.exec_method_def_generic(a, m, vec![], Targs::of(&crate::metadata::generic_args(&c)), Targs::default())?.unwrap_or(Value::Null))); }
+                            cur = self.base_full(&c);
+                        }
+                        return Ok(X::Val(self.invoke_by_name(&t, &g, vec![])?.unwrap_or(Value::Null)));
+                    }
                     Ok(X::Val(self.external(&t, &format!("get_{}", n), vec![], None)?.unwrap_or(Value::Null)))
                 }
                 X::Name(p) => { let f = format!("{}.{}", p, n); Ok(match self.find_type(&f) { Some(t) => X::Type(t), None => X::Name(f) }) }
@@ -370,6 +518,7 @@ impl Vm {
 
     /// A member of any value, including arrays, strings and collections.
     pub fn member_value(&mut self, v: &Value, n: &str) -> R<Value> {
+        if v.ftype() == "System.Dynamic.ExpandoObject" { return crate::dynamic::get(self, v, n); }
         match (v, n) {
             (Value::Str(s), "Length") => Ok(Value::I4(s.encode_utf16().count() as i32)),
             (Value::Obj(_), "Length" | "Count") if !v.is_managed() && v.map(|_| ()).is_none() => Ok(Value::I4(v.items().len() as i32)),
@@ -398,21 +547,32 @@ impl Vm {
             E::Call(f, args) => {
                 let mut a = Vec::new();
                 for x in args { a.push(self.eval(x, s)?); }
+                if let E::Id(n) = &**f {
+                    if let Some(d) = s.vars.iter().rev().find(|v| v.0 == *n).map(|v| v.1.clone()) { return Ok(self.invoke_delegate(&d, a)?.unwrap_or(Value::Null)); }
+                    if let Some(f) = self.script_func(&s.this, n, a.len()) { let this = s.this.clone(); return self.call_func(&this, &f, a); }
+                }
                 match &**f {
                     E::Id(n) => match n.as_str() {
                         "Eval" | "Bind" if a.len() <= 2 => {
                             let item = self.web.data_stack.last().cloned().unwrap_or(Value::Null);
                             self.data_eval(&item, &a[0].to_display_string(), a.get(1).map(|f| f.to_display_string()).as_deref())?
                         }
-                        "XPath" => { let item = self.web.data_stack.last().cloned().unwrap_or(Value::Null); let x: Option<Arc<crate::xml::Xml>> = item.f("$xml").as_native(); Value::Str(x.map(|x| x.eval_text(&a[0].to_display_string())).unwrap_or_default()) }
-                        _ => { let t = s.this.clone(); self.call_method(&t, n, a)? }
+                        "XPath" => { let item = self.web.data_stack.last().cloned().unwrap_or(Value::Null); let x: Option<Arc<crate::xml::Xml>> = item.f("$xml").as_native(); Value::str(x.map(|x| x.eval_text(&a[0].to_display_string())).unwrap_or_default()) }
+                        _ => {
+                            let t = s.this.clone();
+                            let ty = self.type_name(&t);
+                            let a = if self.is_user_type(&ty) && self.resolve_virtual(&ty, n, a.len(), None).is_none() { crate::reflect::with_defaults(self, &ty, n, &a).unwrap_or(a) } else { a };
+                            self.call_method(&t, n, a)?
+                        }
                     },
                     E::Member(o, n) => match self.resolve_x(o, s)? {
                         X::Val(v) => {
                             if v.is_null() { return crate::vm::throw("System.NullReferenceException", "Object reference not set to an instance of an object."); }
-                            if n == "ToString" && a.is_empty() { return Ok(Value::Str(self.to_s(&v)?)); }
-                            if n == "ToString" { if let Some(t) = crate::format::value(&v, &a[0].to_display_string()) { return Ok(Value::Str(t)); } }
-                            let linq = !v.is_managed() && !v.is_str() && matches!(n.as_str(), "Sum" | "Max" | "Min" | "Average" | "First" | "FirstOrDefault" | "Last" | "Count" | "Any" | "Skip" | "Take" | "ToList" | "ToArray" | "Distinct" | "Reverse");
+                            // A culture as the argument changes nothing for the values that markup prints.
+                            if n == "ToString" && (a.is_empty() || !a[0].is_str() && !v.is_managed()) { return Ok(Value::str(self.to_s(&v)?)); }
+                            if n == "ToString" { if let Some(t) = crate::format::value(&v, &a[0].to_display_string()) { return Ok(Value::str(t)); } }
+                            let known = matches!(n.as_str(), "Sum" | "Max" | "Min" | "Average" | "First" | "FirstOrDefault" | "Last" | "LastOrDefault" | "Single" | "SingleOrDefault" | "Count" | "Any" | "All" | "Skip" | "Take" | "ToList" | "ToArray" | "Distinct" | "Reverse" | "Where" | "Select" | "SelectMany" | "OrderBy" | "OrderByDescending" | "ThenBy" | "ThenByDescending" | "GroupBy" | "Concat" | "Union" | "Except" | "ToDictionary");
+                            let linq = known && !v.is_str() && (!v.is_managed() || { let t = self.type_name(&v); v.f_opt("$items").is_some() || self.is_user_type(&t) && self.resolve_virtual(&t, n, a.len(), None).is_none() && self.resolve_virtual(&t, "GetEnumerator", 0, None).is_some() });
                             if linq { let mut all = vec![v]; all.extend(a); return Ok(self.external("System.Linq.Enumerable", n, all, None)?.unwrap_or(Value::Null)); }
                             self.call_method(&v, n, a)?
                         }
@@ -424,6 +584,33 @@ impl Vm {
                 }
             }
             E::New(t, args) => { let mut a = Vec::new(); for x in args { a.push(self.eval(x, s)?); } let t = self.find_type(t).ok_or(format!("The type '{}' could not be found", t))?; self.new_object(&t, a)? }
+            E::Lambda(names, body) => {
+                let (names, body, this, vars) = (names.clone(), body.clone(), s.this.clone(), s.vars.clone());
+                crate::vm::host_delegate(names.len(), move |vm, a| {
+                    let mut s = Scope { this: this.clone(), vars: vars.iter().cloned().chain(names.iter().cloned().zip(a)).collect(), ..Default::default() };
+                    vm.exec(&body, &mut s, &mut |_, _, _| Err("Markup is not possible here".into()))?;
+                    Ok(Some(s.ret))
+                })
+            }
+            E::Array(t, items, len) => {
+                let mut l = Vec::new();
+                for x in items { l.push(self.eval(x, s)?); }
+                let ty = if t.is_empty() { l.first().map(|v| self.type_name(v)).unwrap_or("System.Object".into()) } else { self.find_type(t).unwrap_or(t.clone()).into() };
+                if let Some(n) = len { let n = self.eval(n, s)?.as_i32().max(0) as usize; let d = self.default_of(&ty); l.resize(n, d); }
+                Value::array(&ty, l)
+            }
+            E::Init(made, list) => {
+                let o = self.eval(made, s)?;
+                for i in list {
+                    match i {
+                        Init::Member(n, e) => { let v = self.eval(e, s)?; if !crate::dynamic::set(&o, n, &v) { self.set_member(&o, n, v)?; } }
+                        Init::Index(k, e) => { let (k, v) = (self.eval(k, s)?, self.eval(e, s)?); self.call_method(&o, "set_Item", vec![k, v])?; }
+                        Init::Item(l) => { let mut a = Vec::new(); for x in l { a.push(self.eval(x, s)?); } self.call_method(&o, "Add", a)?; }
+                    }
+                }
+                o
+            }
+            E::TypeOf(t) => Value::str(self.find_type(t).ok_or(format!("The type '{}' could not be found", t))?),
             E::Unary(op, x) => {
                 let v = self.eval(x, s)?;
                 match (op, v) { ('!', v) => Value::Bool(!v.as_bool()), ('-', Value::Dec(d)) => Value::Dec(d.neg()), ('-', v) => arith(Value::I4(0), v, '-')?, (_, v) => v }
@@ -444,7 +631,7 @@ impl Vm {
                     ">" => Value::Bool(a.compare(&b).is_gt()),
                     "<=" => Value::Bool(a.compare(&b).is_le()),
                     ">=" => Value::Bool(a.compare(&b).is_ge()),
-                    "+" if a.is_str() || b.is_str() => { let x = if a.is_null() { String::new() } else { self.to_s(&a)? }; let y = if b.is_null() { String::new() } else { self.to_s(&b)? }; Value::Str(x + &y) }
+                    "+" if a.is_str() || b.is_str() => { let x = if a.is_null() { String::new() } else { self.to_s(&a)? }; let y = if b.is_null() { String::new() } else { self.to_s(&b)? }; Value::str(x + &y) }
                     o if matches!(a, Value::Dec(_)) || matches!(b, Value::Dec(_)) => {
                         let m = match o { "+" => "op_Addition", "-" => "op_Subtraction", "*" => "op_Multiply", "/" => "op_Division", _ => "op_Modulus" };
                         self.external("System.Decimal", m, vec![a, b], None)?.unwrap_or(Value::Null)
@@ -468,7 +655,7 @@ impl Vm {
     fn assign(&mut self, l: &E, v: Value, s: &mut Scope) -> R<()> {
         match l {
             E::Id(n) => match s.vars.iter_mut().rev().find(|x| x.0 == *n) { Some(x) => { x.1 = v; Ok(()) } None => { let t = s.this.clone(); if t.f_opt(n).is_some() { t.setf(n, v); Ok(()) } else { self.set_member(&t, n, v) } } },
-            E::Member(o, n) => { let o = self.eval(o, s)?; self.set_member(&o, n, v) }
+            E::Member(o, n) => { let o = self.eval(o, s)?; if crate::dynamic::set(&o, n, &v) { return Ok(()); } self.set_member(&o, n, v) }
             E::Index(o, i) => { let o = self.eval(o, s)?; let k = self.eval(&i[0], s)?; self.call_method(&o, "set_Item", vec![k, v]).map(|_| ()) }
             _ => Err("Markup code: the left side cannot be assigned".into()),
         }
@@ -506,7 +693,15 @@ impl Vm {
             }
             S::Break => Flow::Break,
             S::Continue => Flow::Continue,
-            S::Return => Flow::Return,
+            S::Return(e) => { if let Some(e) = e { s.ret = self.eval(e, s)?; } Flow::Return }
+            S::Throw(e) => { let v = self.eval(e, s)?; return Err(self.raise(v)); }
+            S::Using(r, b) => {
+                self.exec(r, s, seg)?;
+                let held = s.vars.get(depth).map(|v| v.1.clone()).unwrap_or(Value::Null);
+                let f = self.exec(b, s, seg);
+                if !held.is_null() { self.call_method(&held, "Dispose", vec![])?; }
+                f?
+            }
         };
         s.vars.truncate(depth);
         Ok(flow)
@@ -525,7 +720,7 @@ impl Vm {
             if cur.is_null() { break; }
         }
         match fmt {
-            Some(f) if !f.is_empty() => if cur.is_null() { Ok(Value::str("")) } else { Ok(Value::Str(self.string_format(f, &[cur])?)) },
+            Some(f) if !f.is_empty() => if cur.is_null() { Ok(Value::str("")) } else { Ok(Value::str(self.string_format(f, &[cur])?)) },
             _ => Ok(cur),
         }
     }

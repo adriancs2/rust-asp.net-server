@@ -1,9 +1,13 @@
 #![allow(dead_code)]
 use serde_json::{Map as JsonMap, Value as JsonValue};
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use rustc_hash::FxHashMap as HashMap;
+use std::sync::Arc;
 
 use crate::datetime::{format_ticks_iso, parse_iso_to_ticks};
+use crate::text::{Fields, Name, Targs, Text};
+
+pub type ObjRef = crate::shared::Shared<ObjData>;
+pub type ObjWeak = crate::shared::Weak<ObjData>;
 
 #[derive(Debug, Clone, Copy)]
 pub enum NameValueKind {
@@ -16,9 +20,9 @@ pub enum NameValueKind {
 pub enum RefTarget {
     Local(usize, usize), // call depth, index
     Arg(usize, usize),
-    StaticField(String, String),
-    InstanceField(Arc<Mutex<ObjData>>, String),
-    ArrayElem(Arc<Mutex<ObjData>>, usize),
+    StaticField(Name, Name),
+    InstanceField(ObjRef, Name),
+    ArrayElem(ObjRef, usize),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -29,13 +33,13 @@ pub enum Value {
     I4(i32),
     I8(i64),
     R8(f64),
-    Str(String),
+    Str(Text),
     Char(u16),
     Dec(crate::decimal::Decimal),
-    Enum(Arc<str>, i64), // boxed enum: type name and value
+    Enum(Name, i64), // boxed enum: type name and value
     /// A boxed zero (0, false, '\0'). It is a non-null reference, so it must not look like null to the VM.
     Zero(&'static str),
-    Obj(Arc<Mutex<ObjData>>),
+    Obj(ObjRef),
     Ref(RefTarget),
 }
 
@@ -48,24 +52,68 @@ pub struct OrdMap {
     pub sorted: bool,
     pub is_set: bool,
     pub untyped: bool, // Hashtable: enumerates DictionaryEntry
+    /// An IEqualityComparer of the application
+    pub cmp: Option<Value>,
+    /// Keys that define their own equality, by hash code
+    pub canon: HashMap<i32, Vec<Value>>,
 }
 
 impl OrdMap {
+    pub fn key_text(&self, k: &Value) -> String {
+        self.key(k)
+    }
     fn key(&self, k: &Value) -> String {
-        let s = match k {
+        self.key_depth(k, 0)
+    }
+    fn key_depth(&self, k: &Value, depth: u8) -> String {
+        if depth > 6 {
+            return "...".into();
+        }
+        match k {
+            Value::Null => "null".into(),
             Value::Str(s) if self.ignore_case => format!("s{}", s.to_lowercase()),
             Value::Str(s) => format!("s{}", s),
-            Value::Obj(o) => match &*o.lock().unwrap() {
-                ObjData::DateTime(t) | ObjData::TimeSpan(t) => format!("t{}", t),
-                _ => format!("o{:p}", Arc::as_ptr(o)),
-            },
+            Value::Obj(o) => {
+                let g = o.lock().unwrap();
+                match &*g {
+                    ObjData::DateTime(t, _) | ObjData::TimeSpan(t) => format!("t{}", t),
+                    ObjData::Managed { type_name, fields, .. } if fields.contains_key("$struct") => {
+                        let ty = type_name.clone();
+                        let mut pairs: Vec<(Name, Value)> = fields.iter().filter(|(fk, _)| !fk.starts_with('$')).map(|(fk, fv)| (*fk, fv.clone())).collect();
+                        drop(g);
+                        pairs.sort_by(|a, b| a.0.cmp(&b.0));
+                        let mut out = format!("v{}{{", ty);
+                        for (fk, fv) in pairs {
+                            out.push_str(&fk);
+                            out.push('=');
+                            out.push_str(&self.key_depth(&fv, depth + 1));
+                            out.push(';');
+                        }
+                        out.push('}');
+                        out
+                    }
+                    // A view of characters equals the same text.
+                    ObjData::Native(n) if crate::slice::as_text(n).is_some() => format!("s{}", crate::slice::as_text(n).unwrap()),
+                    _ => format!("o{:p}", ObjRef::as_ptr(o)),
+                }
+            }
             Value::Dec(d) => format!("n{}", d.to_f64()),
             Value::R8(f) => format!("n{}", f),
             other => format!("n{}", other.as_i64()),
-        };
-        s
+        }
     }
     pub fn get(&self, k: &Value) -> Option<Value> {
+        // The key texts of strings are the most common ones; `KEY` saves making a new one for each search.
+        if let (Value::Str(s), false) = (k, self.ignore_case) {
+            thread_local! { static KEY: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) }; }
+            return KEY.with(|b| {
+                let mut b = b.borrow_mut();
+                b.clear();
+                b.push('s');
+                b.push_str(s);
+                self.index.get(b.as_str()).and_then(|i| self.entries[*i].as_ref()).map(|e| e.1.clone())
+            });
+        }
         self.index.get(&self.key(k)).and_then(|i| self.entries[*i].as_ref()).map(|e| e.1.clone())
     }
     pub fn set(&mut self, k: Value, v: Value) {
@@ -85,6 +133,7 @@ impl OrdMap {
     }
     pub fn clear(&mut self) {
         self.index.clear();
+        self.canon.clear();
         self.entries.clear();
     }
     pub fn len(&self) -> usize {
@@ -112,6 +161,8 @@ impl std::fmt::Debug for Native {
 /// State of an HtmlTextWriter or StringWriter.
 #[derive(Debug, Default)]
 pub struct WriterData {
+    /// The StringBuilder of `new StringWriter(builder)`: it receives everything at once.
+    pub sink: Option<ObjRef>,
     pub buf: String,
     pub attrs: Vec<(String, String)>,
     pub styles: Vec<(String, String)>,
@@ -119,23 +170,26 @@ pub struct WriterData {
 }
 
 #[derive(Debug)]
+/// What an object holds. Large variants keep their parts elsewhere: with its header an object fills one cache line.
 pub enum ObjData {
-    Map(OrdMap),
+    Map(Box<OrdMap>),
     Multicast(Vec<Value>),
     Native(Native),
-    Writer(WriterData),
+    Writer(Box<WriterData>),
     Managed {
-        type_name: String,
-        fields: HashMap<String, Value>,
+        type_name: Name,
+        /// Generic arguments of the class
+        targs: Targs,
+        fields: Fields,
     },
     Array {
-        elem_type: String,
+        elem_type: Name,
         items: Vec<Value>,
     },
     StringBuilder(String),
     List(Vec<Value>),
     Dict(HashMap<String, Value>),
-    DateTime(i64), // .NET ticks
+    DateTime(i64, u8), // .NET ticks and DateTimeKind
     TimeSpan(i64), // .NET ticks
     Json(JsonValue),
     HttpContextMarker,
@@ -149,69 +203,100 @@ pub enum ObjData {
     FileInfo { path: String, is_dir: bool },
     Tuple(Vec<Value>),
     Delegate {
-        asm_id: usize,
+        asm_id: u32,
         method_token: u32,
         target: Box<Value>,
+        type_args: Targs,
+        /// Generic arguments of the method itself, resolved where the delegate was made
+        method_args: Targs,
+        /// The delegate type with its arguments, or empty when the runtime made the delegate
+        declared: Name,
     },
     HttpCookie {
-        name: String,
-        value: String,
-        path: String,
+        name: Box<String>,
+        value: Box<String>,
+        path: Box<String>,
         http_only: bool,
         secure: bool,
         same_site: i32,
-        expires_ticks: Option<i64>,
+        expires_ticks: Option<Box<i64>>,
     },
     Uri(String),
     Encoding(String),
     Rng,
     Sha256,
     Pbkdf2 {
-        password: Vec<u8>,
-        salt: Vec<u8>,
+        password: Box<Vec<u8>>,
+        salt: Box<Vec<u8>>,
         iterations: u32,
+        hash: Box<String>,
+        /// Bytes that GetBytes has returned so far
+        used: usize,
     },
     Enumerator {
         items: Vec<Value>,
         index: isize,
     },
     Exception {
-        type_name: String,
+        type_name: Name,
         message: String,
     },
     SqliteConn {
         conn_str: String,
-        conn: Option<rusqlite::Connection>,
+        conn: Option<Box<rusqlite::Connection>>,
     },
     SqliteCmd {
-        conn: Arc<Mutex<ObjData>>,
+        conn: ObjRef,
         sql: String,
-        params: Vec<(String, Value)>,
+        params: Box<Vec<(String, Value)>>,
     },
     SqliteParamList {
-        cmd: Arc<Mutex<ObjData>>,
+        cmd: ObjRef,
     },
     SqliteReader {
         columns: Vec<String>,
-        rows: Vec<Vec<Value>>,
+        rows: Box<Vec<Vec<Value>>>,
         index: isize,
     },
     SqliteAdapter {
-        cmd: Arc<Mutex<ObjData>>,
+        cmd: ObjRef,
     },
     DataTable {
         columns: Vec<String>,
-        rows: Vec<Vec<Value>>,
+        rows: Box<Vec<Vec<Value>>>,
     },
     DataRow {
         columns: Vec<String>,
-        values: Vec<Value>,
+        values: Box<Vec<Value>>,
     },
+}
+
+impl crate::shared::Object for ObjData {
+    const TRACKED: bool = true;
+    fn nothing() -> Self { ObjData::Rng }
+    fn pointers(&self, f: &mut dyn FnMut(&ObjRef)) {
+        let mut one = |v: &Value| match v {
+            Value::Obj(o) | Value::Ref(RefTarget::InstanceField(o, _) | RefTarget::ArrayElem(o, _)) => f(o),
+            _ => {}
+        };
+        match self {
+            ObjData::Managed { fields, .. } => fields.iter().for_each(|x| one(x.1)),
+            ObjData::Array { items: l, .. } | ObjData::List(l) | ObjData::Multicast(l) | ObjData::Tuple(l) | ObjData::Enumerator { items: l, .. } => l.iter().for_each(one),
+            ObjData::Map(m) => {
+                m.entries.iter().flatten().for_each(|(k, v)| { one(k); one(v); });
+                m.cmp.iter().for_each(&mut one);
+                m.canon.values().flatten().for_each(one);
+            }
+            ObjData::Dict(m) => m.values().for_each(one),
+            ObjData::Delegate { target, .. } => one(target),
+            _ => {}
+        }
+    }
 }
 
 impl Value {
     pub fn obj(data: ObjData) -> Self {
-        Value::Obj(Arc::new(Mutex::new(data)))
+        Value::Obj(ObjRef::new(data))
     }
 
     /// Boxed form: zeros become distinguishable from null.
@@ -225,6 +310,9 @@ impl Value {
         }
     }
 
+    /// 0 or false that is not boxed.
+    pub fn zero_like(&self) -> bool { matches!(self, Value::I4(0) | Value::Bool(false) | Value::I8(0) | Value::Char(0)) }
+
     pub fn unzero(&self) -> Self {
         match self {
             Value::Zero("System.Boolean") => Value::Bool(false),
@@ -235,7 +323,7 @@ impl Value {
         }
     }
 
-    pub fn str(s: impl Into<String>) -> Self {
+    pub fn str(s: impl Into<Text>) -> Self {
         Value::Str(s.into())
     }
 
@@ -243,8 +331,19 @@ impl Value {
         Value::obj(ObjData::List(items))
     }
 
+    /// A field of an object of the application by its interned name, or null.
+    pub fn field(&self, name: Name) -> Value {
+        let Value::Obj(o) = self else { return Value::Null };
+        match &*o.lock().unwrap() { ObjData::Managed { fields, .. } => fields.near(name, 0).map(|x| x.1.clone()).unwrap_or(Value::Null), _ => Value::Null }
+    }
+
+    /// A cookie for the whole site.
+    pub fn cookie(name: String, value: String, http_only: bool, secure: bool, same_site: i32, expires_ticks: Option<i64>) -> Self {
+        Value::obj(ObjData::HttpCookie { name: Box::new(name), value: Box::new(value), path: Box::new("/".into()), http_only, secure, same_site, expires_ticks: expires_ticks.map(Box::new) })
+    }
+
     pub fn managed(type_name: &str) -> Self {
-        Value::obj(ObjData::Managed { type_name: type_name.into(), fields: HashMap::new() })
+        Value::obj(ObjData::Managed { type_name: type_name.into(), targs: Targs::default(), fields: Fields::default() })
     }
 
     pub fn native(v: Arc<dyn std::any::Any + Send + Sync>) -> Self {
@@ -260,9 +359,9 @@ impl Value {
             (_, Value::Null) => Greater,
             (Value::Str(a), Value::Str(b)) => compare_text(a, b),
             (Value::Dec(a), Value::Dec(b)) => a.cmp(*b),
-            (Value::Obj(a), Value::Obj(b)) if !Arc::ptr_eq(a, b) => {
-                let ticks = |o: &Arc<Mutex<ObjData>>| match &*o.lock().unwrap() {
-                    ObjData::DateTime(t) | ObjData::TimeSpan(t) => Some(*t),
+            (Value::Obj(a), Value::Obj(b)) if !ObjRef::ptr_eq(a, b) => {
+                let ticks = |o: &ObjRef| match &*o.lock().unwrap() {
+                    ObjData::DateTime(t, _) | ObjData::TimeSpan(t) => Some(*t),
                     _ => None,
                 };
                 ticks(a).cmp(&ticks(b))
@@ -282,14 +381,14 @@ impl Value {
             (Value::Null, _) | (_, Value::Null) => false,
             (Value::Str(a), Value::Str(b)) => a == b,
             (Value::Str(_), _) | (_, Value::Str(_)) => false,
-            (Value::Obj(a), Value::Obj(b)) => Arc::ptr_eq(a, b) || (self.is_ticks() && other.is_ticks() && self.compare(other).is_eq()),
+            (Value::Obj(a), Value::Obj(b)) => ObjRef::ptr_eq(a, b) || (self.is_ticks() && other.is_ticks() && self.compare(other).is_eq()),
             (Value::Obj(_), _) | (_, Value::Obj(_)) => false,
             _ => self.compare(other).is_eq(),
         }
     }
 
     fn is_ticks(&self) -> bool {
-        matches!(self, Value::Obj(o) if matches!(&*o.lock().unwrap(), ObjData::DateTime(_) | ObjData::TimeSpan(_)))
+        matches!(self, Value::Obj(o) if matches!(&*o.lock().unwrap(), ObjData::DateTime(..) | ObjData::TimeSpan(_)))
     }
 
     pub fn is_null(&self) -> bool {
@@ -352,7 +451,7 @@ impl Value {
 
     pub fn as_str(&self) -> Option<String> {
         match self {
-            Value::Str(s) => Some(s.clone()),
+            Value::Str(s) => Some(s.clone().to_string()),
             Value::Null => None,
             Value::Obj(o) => {
                 let guard = o.lock().unwrap();
@@ -378,12 +477,12 @@ impl Value {
             Value::Char(c) => String::from_utf16_lossy(&[*c]),
             Value::Dec(d) => d.to_string(),
             Value::Enum(t, v) => crate::webforms::types::enum_name(t, *v).map(String::from).unwrap_or_else(|| v.to_string()),
-            Value::Str(s) => s.clone(),
+            Value::Str(s) => s.clone().to_string(),
             Value::Obj(o) => {
                 let guard = o.lock().unwrap();
                 match &*guard {
                     ObjData::StringBuilder(s) => s.clone(),
-                    ObjData::DateTime(ticks) => format_ticks_iso(*ticks),
+                    ObjData::DateTime(ticks, _) => format_ticks_iso(*ticks),
                     ObjData::TimeSpan(ticks) => ticks.to_string(),
                     ObjData::Json(j) => match j {
                         JsonValue::String(s) => s.clone(),
@@ -391,8 +490,9 @@ impl Value {
                         other => other.to_string(),
                     },
                     ObjData::Uri(u) => u.clone(),
-                    ObjData::Managed { type_name, .. } => type_name.clone(),
+                    ObjData::Managed { type_name, .. } => type_name.clone().to_string(),
                     ObjData::Exception { message, .. } => message.clone(),
+                    ObjData::Native(n) => crate::slice::as_text(n).unwrap_or_default(),
                     _ => String::new(),
                 }
             }
@@ -411,13 +511,13 @@ impl Value {
             Value::Char(_) => JsonValue::from(self.to_display_string()),
             Value::Dec(d) => JsonValue::from(d.to_f64()),
             Value::Enum(_, v) => JsonValue::from(*v),
-            Value::Str(s) => JsonValue::from(s.clone()),
+            Value::Str(s) => JsonValue::from(s.as_str()),
             Value::Obj(o) => {
                 let guard = o.lock().unwrap();
                 match &*guard {
                     ObjData::Json(j) => j.clone(),
                     ObjData::StringBuilder(s) => JsonValue::from(s.clone()),
-                    ObjData::DateTime(ticks) => JsonValue::from(format_ticks_iso(*ticks)),
+                    ObjData::DateTime(ticks, _) => JsonValue::from(format_ticks_iso(*ticks)),
                     ObjData::List(items) | ObjData::Array { items, .. } => {
                         JsonValue::Array(items.iter().map(|v| v.to_json()).collect())
                     }
@@ -450,7 +550,7 @@ impl Value {
                             {
                                 stripped.to_string()
                             } else {
-                                k.clone()
+                                k.clone().to_string()
                             };
                             let jv = if matches!(
                                 prop.as_str(),
@@ -487,7 +587,7 @@ pub fn json_to_managed_object(type_name: &str, json: &JsonValue) -> Value {
                 Value::I4(0)
             }
         }
-        JsonValue::String(s) => Value::Str(s.clone()),
+        JsonValue::String(s) => Value::str(s.clone()),
         JsonValue::Array(arr) => {
             let items: Vec<Value> = arr
                 .iter()
@@ -496,11 +596,11 @@ pub fn json_to_managed_object(type_name: &str, json: &JsonValue) -> Value {
             Value::obj(ObjData::List(items))
         }
         JsonValue::Object(map) => {
-            let mut fields = HashMap::new();
+            let mut fields = Fields::default();
             for (k, v) in map {
                 let val = if k == "CreatedUtc" || k == "ExpiresUtc" {
                     let ticks = v.as_str().and_then(parse_iso_to_ticks).unwrap_or(0);
-                    Value::obj(ObjData::DateTime(ticks))
+                    Value::date_k(ticks, 1)
                 } else if k == "Users" {
                     if let JsonValue::Array(arr) = v {
                         let items: Vec<Value> = arr
@@ -521,10 +621,7 @@ pub fn json_to_managed_object(type_name: &str, json: &JsonValue) -> Value {
             } else {
                 type_name
             };
-            Value::obj(ObjData::Managed {
-                type_name: inferred.to_string(),
-                fields,
-            })
+            Value::obj(ObjData::Managed { type_name: inferred.into(), targs: Targs::default(), fields })
         }
     }
 }

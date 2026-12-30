@@ -1,6 +1,7 @@
 //! Property access on framework objects. A framework property `Name` lives in the field `$Name`, so it can
 //! never collide with a field that the application declares.
-use crate::value::{ObjData, OrdMap, Value};
+use crate::text::{Name, Targs};
+use crate::value::{ObjData, OrdMap, Value, ObjRef};
 use crate::webforms::types;
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,10 +13,19 @@ pub static WATCH: AtomicBool = AtomicBool::new(false);
 pub static READS: Mutex<BTreeSet<(String, String)>> = Mutex::new(BTreeSet::new());
 pub static SETS: Mutex<BTreeSet<(String, String)>> = Mutex::new(BTreeSet::new());
 
+/// Calls `f` with the name of the field that holds a framework property.
+fn with_dollar<R>(name: &str, f: impl FnOnce(&str) -> R) -> R {
+    let mut buf = [0u8; 64];
+    if name.len() >= buf.len() { return f(&format!("${}", name)); }
+    buf[0] = b'$';
+    buf[1..=name.len()].copy_from_slice(name.as_bytes());
+    f(std::str::from_utf8(&buf[..=name.len()]).unwrap_or(""))
+}
+
 impl Value {
     pub fn note(&self, name: &str, set: &Mutex<BTreeSet<(String, String)>>) {
         if WATCH.load(Ordering::Relaxed) {
-            set.lock().unwrap().insert((self.ftype(), name.to_string()));
+            set.lock().unwrap().insert((self.ftype().to_string(), name.to_string()));
         }
     }
 
@@ -37,23 +47,35 @@ impl Value {
     pub fn setf(&self, key: &str, v: Value) {
         if let Value::Obj(o) = self {
             if let ObjData::Managed { fields, .. } = &mut *o.lock().unwrap() {
-                fields.insert(key.into(), v);
+                fields.insert(key, v);
             }
         }
     }
 
     /// The framework class behind an object, also for classes that the application derives from it.
-    pub fn ftype(&self) -> String {
+    pub fn ftype(&self) -> Name {
         match self {
             Value::Obj(o) => match &*o.lock().unwrap() {
-                ObjData::Managed { type_name, fields } => match fields.get("$type") {
-                    Some(Value::Str(s)) => s.clone(),
-                    _ => type_name.clone(),
+                ObjData::Managed { type_name, fields, .. } => match fields.get("$type") {
+                    Some(Value::Str(s)) => Name::new(s),
+                    _ => *type_name,
                 },
-                _ => String::new(),
+                _ => Name::default(),
             },
-            _ => String::new(),
+            _ => Name::default(),
         }
+    }
+
+    /// The generic arguments of the class of an object.
+    pub fn targs(&self) -> Targs {
+        match self {
+            Value::Obj(o) => match &*o.lock().unwrap() { ObjData::Managed { targs, .. } => *targs, _ => Targs::default() },
+            _ => Targs::default(),
+        }
+    }
+
+    pub fn set_targs(&self, list: Targs) {
+        if let Value::Obj(o) = self { if let ObjData::Managed { targs, .. } = &mut *o.lock().unwrap() { *targs = list; } }
     }
 
     pub fn is_managed(&self) -> bool {
@@ -62,17 +84,16 @@ impl Value {
 
     pub fn get(&self, name: &str) -> Value {
         self.note(name, &READS);
-        let key = format!("${}", name);
-        self.f_opt(&key).unwrap_or_else(|| types::default_value(&self.ftype(), name))
+        with_dollar(name, |key| self.f_opt(key)).unwrap_or_else(|| types::default_value(&self.ftype(), name))
     }
 
     pub fn has(&self, name: &str) -> bool {
         self.note(name, &READS);
-        self.f_opt(&format!("${}", name)).is_some()
+        with_dollar(name, |key| self.f_opt(key)).is_some()
     }
 
     pub fn set(&self, name: &str, v: Value) {
-        self.setf(&format!("${}", name), v);
+        with_dollar(name, |key| self.setf(key, v));
     }
 
     pub fn with(self, name: &str, v: Value) -> Value {
@@ -97,7 +118,7 @@ impl Value {
     }
 
     pub fn same(&self, other: &Value) -> bool {
-        matches!((self, other), (Value::Obj(a), Value::Obj(b)) if std::sync::Arc::ptr_eq(a, b))
+        matches!((self, other), (Value::Obj(a), Value::Obj(b)) if ObjRef::ptr_eq(a, b))
     }
 
     /// Items of a list or array, or of a framework collection (which keeps them in `$items`).
@@ -119,7 +140,7 @@ impl Value {
         if let Value::Obj(o) = self {
             let inner = match &mut *o.lock().unwrap() {
                 ObjData::List(i) | ObjData::Array { items: i, .. } => return Some(f(i)),
-                ObjData::Managed { fields, .. } => Some(fields.entry("$items".into()).or_insert_with(|| Value::list(Vec::new())).clone()),
+                ObjData::Managed { fields, .. } => Some(fields.get_or_insert_with("$items", || Value::list(Vec::new())).clone()),
                 _ => None,
             };
             return inner?.edit_items(f);
@@ -140,7 +161,7 @@ impl Value {
     }
 
     pub fn new_map(ignore_case: bool) -> Value {
-        Value::obj(ObjData::Map(OrdMap { ignore_case, ..Default::default() }))
+        Value::obj(ObjData::Map(Box::new(OrdMap { ignore_case, ..Default::default() })))
     }
 
     pub fn as_native<T: 'static + Send + Sync>(&self) -> Option<std::sync::Arc<T>> {
@@ -156,7 +177,7 @@ impl Value {
     pub fn ticks(&self) -> Option<i64> {
         match self {
             Value::Obj(o) => match &*o.lock().unwrap() {
-                ObjData::DateTime(t) | ObjData::TimeSpan(t) => Some(*t),
+                ObjData::DateTime(t, _) | ObjData::TimeSpan(t) => Some(*t),
                 _ => None,
             },
             _ => None,
@@ -164,7 +185,27 @@ impl Value {
     }
 
     pub fn date(t: i64) -> Value {
-        Value::obj(ObjData::DateTime(t))
+        Value::obj(ObjData::DateTime(t, 0))
+    }
+
+    /// A DateTime with a DateTimeKind.
+    pub fn date_k(t: i64, kind: u8) -> Value {
+        Value::obj(ObjData::DateTime(t, kind))
+    }
+
+    /// Another point in time of the same kind.
+    pub fn date_like(&self, t: i64) -> Value {
+        Value::date_k(t, self.date_kind())
+    }
+
+    pub fn date_kind(&self) -> u8 {
+        match self { Value::Obj(o) => match &*o.lock().unwrap() { ObjData::DateTime(_, k) => *k, _ => 0 }, _ => 0 }
+    }
+
+    /// The moment in UTC. A value without a kind counts as local time, as in .NET.
+    pub fn utc_ticks(&self) -> Option<i64> {
+        let t = self.ticks()?;
+        Some(if self.date_kind() == crate::datetime::UTC || t < crate::datetime::TICKS_PER_SEC * 86_400 * 2 || t > 3_155_000_000_000_000_000 { t } else { crate::datetime::to_utc(t) })
     }
 
     pub fn is_str(&self) -> bool {

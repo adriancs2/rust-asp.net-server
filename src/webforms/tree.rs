@@ -33,7 +33,7 @@ pub fn wc(name: &str) -> String {
 }
 
 pub fn literal(text: impl Into<String>) -> Value {
-    Value::managed("System.Web.UI.LiteralControl").with("Text", Value::Str(text.into()))
+    Value::managed("System.Web.UI.LiteralControl").with("Text", Value::str(text.into()))
 }
 
 pub fn args(ty: &str, props: &[(&str, Value)]) -> Value {
@@ -66,7 +66,7 @@ pub fn unique_id(c: &Value) -> String {
 
 pub fn own_id(c: &Value) -> String {
     match c.get("ID") {
-        Value::Str(s) if !s.is_empty() => s,
+        Value::Str(s) if !s.is_empty() => s.to_string(),
         _ => c.f("$$auto").to_display_string(),
     }
 }
@@ -173,7 +173,7 @@ fn name_control(c: &Value, nc: &Value) {
     if !has_id && c.f("$$auto").is_null() && !auto_free {
         let n = nc.f("$$autoN").as_i32();
         nc.setf("$$autoN", Value::I4(n + 1));
-        c.setf("$$auto", Value::Str(format!("ctl{:02}", n)));
+        c.setf("$$auto", Value::str(format!("ctl{:02}", n)));
     }
 }
 
@@ -278,8 +278,9 @@ pub fn bubble(vm: &mut Vm, c: &Value, e: Value) -> R<()> {
 
 pub fn handler(vm: &mut Vm, owner: &Value, method: &str) -> Option<Value> {
     let ty = vm.type_name(owner);
-    let (asm_id, m) = vm.resolve_virtual(&ty, method, 2, None)?;
-    Some(Value::obj(ObjData::Delegate { asm_id, method_token: 0x0600_0000 | (m as u32 + 1), target: Box::new(owner.clone()) }))
+    // Page_Load() without parameters is allowed too.
+    let (asm_id, m) = vm.resolve_virtual(&ty, method, 2, None).or_else(|| vm.resolve_virtual(&ty, method, 0, None))?;
+    Some(Value::obj(ObjData::Delegate { asm_id: asm_id as u32, method_token: 0x0600_0000 | (m as u32 + 1), target: Box::new(owner.clone()), type_args: Default::default(), method_args: Default::default(), declared: Default::default() }))
 }
 
 // ---- Lifecycle recursion ----
@@ -380,14 +381,14 @@ pub fn walk(c: &Value, f: &mut dyn FnMut(&Value)) {
 
 // ---- View state ----
 
-fn saved_object(ty: &str) -> bool {
+pub fn saved_object(ty: &str) -> bool {
     ["Style", "FontInfo", "AttributeCollection", "CssStyleCollection", "ListItemCollection", "TreeNodeCollection", "MenuItemCollection", "SelectedDatesCollection", "StateBag"].iter().any(|s| ty.ends_with(s))
 }
 
 fn object_fields(c: &Value) -> Vec<(String, Value)> {
     let Value::Obj(o) = c else { return vec![] };
     let mut out: Vec<(String, Value)> = match &*o.lock().unwrap() {
-        ObjData::Managed { fields, .. } => fields.iter().filter(|(k, v)| k.starts_with('$') && !k.starts_with("$$") && matches!(v, Value::Obj(_))).map(|(k, v)| (k.clone(), v.clone())).collect(),
+        ObjData::Managed { fields, .. } => fields.iter().filter(|(k, v)| k.starts_with('$') && !k.starts_with("$$") && matches!(v, Value::Obj(_))).map(|(k, v)| (k.to_string(), v.clone())).collect(),
         _ => vec![],
     };
     out.retain(|(_, v)| saved_object(&v.ftype()));
@@ -402,7 +403,7 @@ pub fn track(c: &Value) {
     c.setf("$$track", Value::Bool(true));
     let snap = Value::new_map(false);
     for (k, v) in object_fields(c) {
-        snap.map(|m| m.set(Value::Str(k), Value::Str(state::to_json(&v).to_string())));
+        snap.map(|m| m.set(Value::str(k), Value::str(state::to_json(&v).to_string())));
     }
     c.setf("$$snap", snap);
 }
@@ -435,7 +436,7 @@ pub fn save_own(c: &Value) -> Value {
         let before = c.f("$$snap").map(|m| m.get(&Value::str(k.as_str()))).flatten();
         let empty = Value::managed(&v.ftype());
         if before.map(|b| b.to_display_string() != now).unwrap_or(now != state::to_json(&empty).to_string()) {
-            out.map(|m| m.set(Value::Str(k), v));
+            out.map(|m| m.set(Value::str(k), v));
         }
     }
     let items = super::props::list_items(c);
@@ -540,7 +541,7 @@ pub fn load_state(vm: &mut Vm, c: &Value, st: &Value) -> R<()> {
 // ---- Building controls from markup ----
 
 pub fn make(vm: &mut Vm, ty: &str) -> R<Value> {
-    let c = vm.new_object(ty, vec![])?;
+    let c = vm.activate(ty)?;
     if c.f("$$kids").is_null() {
         c.setf("$$kids", Value::list(vec![]));
     }
@@ -614,10 +615,20 @@ pub fn build_nodes(vm: &mut Vm, parent: &Value, nodes: &[Node], owner: &Value, p
     Ok(())
 }
 
+/// Makes a control known to the class behind the file: as the field of that name, or through a property that sets it.
+fn connect(vm: &mut Vm, owner: &Value, id: &str, c: &Value) -> R<()> {
+    owner.setf(id, c.clone());
+    let class = vm.type_name(owner);
+    if let Some((name, ty)) = user_property(vm, &class, id) {
+        if name == id && vm.is_instance(c, &ty) && vm.resolve_virtual(&class, &format!("set_{}", id), 1, None).is_some() { vm.set_member(owner, id, c.clone())?; }
+    }
+    Ok(())
+}
+
 fn build_tag(vm: &mut Vm, tag: &Arc<Tag>, owner: &Value, page: &Arc<Page>, fields: bool) -> R<Value> {
-    let c = if tag.src.is_empty() { make(vm, &tag.class)? } else { super::page::load_control(vm, &tag.src)? };
+    let c = if tag.src.is_empty() { make(vm, &tag.class)? } else { super::page::load_control(vm, owner, &tag.src)? };
     if tag.prefix.is_empty() {
-        c.set("TagName", Value::Str(tag.name.to_lowercase()));
+        c.set("TagName", Value::str(tag.name.to_lowercase()));
     }
     c.setf("$$tc", owner.clone());
     apply_attributes(vm, &c, tag, owner)?;
@@ -625,7 +636,7 @@ fn build_tag(vm: &mut Vm, tag: &Arc<Tag>, owner: &Value, page: &Arc<Page>, field
     if fields {
         let id = c.get("ID").to_display_string();
         if !id.is_empty() {
-            owner.setf(&id, c.clone());
+            connect(vm, owner, &id, &c)?;
         }
     }
     Ok(c)
@@ -706,7 +717,7 @@ fn apply_children(vm: &mut Vm, c: &Value, tag: &Tag, owner: &Value, page: &Arc<P
     if control && !vm.parse_children(&class).unwrap_or(flags.contains('p')) {
         // Text-only content sets the property of controls such as Label, LinkButton and TableCell.
         if let ([Node::Text(t)], true) = (tag.children.as_slice(), matches!(short(c).as_str(), "Label" | "LinkButton" | "HyperLink" | "TableCell" | "TableHeaderCell" | "Literal" | "Localize")) {
-            c.set("Text", Value::Str(t.clone()));
+            c.set("Text", Value::str(t.clone()));
             return Ok(());
         }
         return build_nodes(vm, c, &tag.children, owner, page, fields);
@@ -715,11 +726,53 @@ fn apply_children(vm: &mut Vm, c: &Value, tag: &Tag, owner: &Value, page: &Arc<P
     if types::prop(&base, &default).map(|p| p.ty == "System.String").unwrap_or(false) {
         if tag.tags().next().is_none() {
             let raw = tag.text();
-            c.set(&default, Value::Str(if short(c) == "ListItem" { crate::xml::unescape(raw.trim()) } else { crate::xml::unescape(&raw) }));
+            c.set(&default, Value::Str(if short(c) == "ListItem" { crate::xml::unescape(raw.trim()).into() } else { crate::xml::unescape(&raw).into() }));
             return Ok(());
         }
     }
     apply_properties(vm, c, tag, &default, owner, page, fields)
+}
+
+/// A property that a class of the application declares: (declared name, type).
+pub fn user_property(vm: &mut Vm, class: &str, name: &str) -> Option<(String, String)> {
+    let mut cur = class.to_string();
+    while vm.is_user_type(&cur) {
+        if let Some(&id) = vm.type_to_asm.get(&cur) {
+            let asm = &vm.assemblies[id];
+            if let Some(p) = asm.properties.iter().find(|p| p.0 == cur && p.1.eq_ignore_ascii_case(name)) {
+                let ty = asm.find_method(&cur, &format!("get_{}", p.1)).map(|m| asm.method_defs[m].sig.ret_type.clone())
+                    .or_else(|| asm.find_method(&cur, &format!("set_{}", p.1)).and_then(|m| asm.method_defs[m].sig.param_types.first().cloned()))?;
+                return Some((p.1.clone().to_string(), ty.to_string()));
+            }
+        }
+        cur = vm.base_of(&cur)?.to_string();
+    }
+    None
+}
+
+/// Child tags for a property of an application class: an object to fill in or a collection to add to.
+fn apply_user_property(vm: &mut Vm, c: &Value, name: &str, t: &Arc<Tag>, owner: &Value, page: &Arc<Page>, fields: bool) -> R<()> {
+    let mut target = vm.get_member(c, name)?;
+    if target.is_null() {
+        let ty = user_property(vm, &vm.type_name(c), name).map(|p| p.1).unwrap_or_default();
+        target = vm.new_object(&ty, vec![])?;
+        vm.set_member(c, name, target.clone())?;
+    }
+    let mut items = false;
+    for x in t.tags().filter(|x| !x.class.is_empty()) {
+        items = true;
+        let o = if vm.is_type(&x.class, "System.Web.UI.Control") { build_tag(vm, x, owner, page, fields)? } else {
+            let o = build_object(vm, x, &x.class.clone(), owner, page)?;
+            if fields { let id = o.gs("ID"); if !id.is_empty() { connect(vm, owner, &id, &o)?; } }
+            o
+        };
+        if target.is_a("System.Web.UI.ControlCollection") { super::props::collection_add(vm, &target, &o)?; } else { vm.call_method(&target, "Add", vec![o])?; }
+    }
+    if !items {
+        apply_attributes(vm, &target, t, owner)?;
+        if target.is_managed() { apply_properties(vm, &target, t, "", owner, page, fields)?; }
+    }
+    Ok(())
 }
 
 fn apply_properties(vm: &mut Vm, c: &Value, tag: &Tag, default: &str, owner: &Value, page: &Arc<Page>, fields: bool) -> R<()> {
@@ -731,6 +784,13 @@ fn apply_properties(vm: &mut Vm, c: &Value, tag: &Tag, default: &str, owner: &Va
         }
         let user_ty = vm.type_name(c);
         let prop = types::prop(&base, &t.name);
+        if let Some((name, ty)) = if prop.is_none() { user_property(vm, &user_ty, &t.name) } else { None } {
+            match ty.as_str() {
+                "System.Web.UI.ITemplate" => {}
+                "System.String" => { super::props::set_text(vm, c, &name, &crate::xml::unescape(&t.text()))?; continue; }
+                _ => { apply_user_property(vm, c, &name, t, owner, page, fields)?; continue; }
+            }
+        }
         let ty = prop.map(|p| p.ty.clone()).unwrap_or("System.Web.UI.ITemplate".into());
         let name = prop.map(|p| p.name.clone()).unwrap_or(t.name.clone());
         if ty == "System.Web.UI.ITemplate" {
@@ -765,7 +825,7 @@ fn add_item(vm: &mut Vm, c: &Value, prop: &str, t: &Arc<Tag>, owner: &Value, pag
         super::props::collection_add(vm, &coll, &k)?;
     } else {
         let o = build_object(vm, t, &class, owner, page)?;
-        if fields { let id = o.gs("ID"); if !id.is_empty() { owner.setf(&id, o.clone()); } }
+        if fields { let id = o.gs("ID"); if !id.is_empty() { connect(vm, owner, &id, &o)?; } }
         super::props::collection_add(vm, &coll, &o)?;
     }
     Ok(())
@@ -829,18 +889,18 @@ pub fn evaluate_bindings(vm: &mut Vm, c: &Value) -> R<()> {
             match p {
                 Ok(t) => out.push_str(t),
                 Err(e) => {
-                    let mut s = Scope { this: c.f("$$tc"), container: container.clone(), vars: vec![] };
+                    let mut s = Scope { this: c.f("$$tc"), container: container.clone(), vars: vec![], ..Default::default() };
                     let v = vm.eval(e, &mut s)?;
                     if !v.is_null() { out.push_str(&vm.to_s(&v)?); }
                 }
             }
         }
-        set_tracked(c, "Text", Value::Str(out));
+        set_tracked(c, "Text", Value::str(out));
     }
     if let Some(b) = c.f("$$bind").as_native::<Bindings>() {
         for (name, e, field) in b.iter() {
             if field.is_some() && vm.web.data_stack.last().map(|v| v.is_null()).unwrap_or(true) { continue; }
-            let mut s = Scope { this: c.f("$$tc"), container: container.clone(), vars: vec![] };
+            let mut s = Scope { this: c.f("$$tc"), container: container.clone(), vars: vec![], ..Default::default() };
             let v = vm.eval(e, &mut s)?;
             super::props::set_value(vm, c, name, v)?;
         }

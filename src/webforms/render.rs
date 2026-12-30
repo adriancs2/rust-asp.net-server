@@ -4,7 +4,7 @@ use std::sync::Arc;
 use super::expr::{Scope, E, S};
 use super::props::{self, css_name, item_text, list_items};
 use super::script::{self, post_link, post_options};
-use super::services::{client_url, map_path};
+use super::services::{control_url, map_path};
 use super::tree::{self, args, client_id, find_near, hook, kids, raise, short, unique_id, wc, R};
 use super::types;
 use crate::format::{self, TICKS_PER_DAY};
@@ -20,20 +20,22 @@ pub enum Segment {
 // ---- Writer ----
 
 pub fn new_writer() -> Value {
-    Value::obj(ObjData::Writer(WriterData::default()))
+    Value::obj(ObjData::Writer(Box::new(WriterData::default())))
 }
 
-fn with<T>(w: &Value, f: impl FnOnce(&mut WriterData) -> T) -> Option<T> {
+pub fn with<T>(w: &Value, f: impl FnOnce(&mut WriterData) -> T) -> Option<T> {
     if let Value::Obj(o) = w {
         if let ObjData::Writer(d) = &mut *o.lock().unwrap() {
-            return Some(f(d));
+            let r = f(d);
+            if let Some(ObjData::StringBuilder(b)) = d.sink.clone().as_ref().map(|s| s.lock().unwrap()).as_deref_mut() { b.push_str(&std::mem::take(&mut d.buf)); }
+            return Some(r);
         }
     }
     None
 }
 
 pub fn text(w: &Value) -> String {
-    with(w, |d| d.buf.clone()).unwrap_or_default()
+    with(w, |d| match &d.sink { Some(s) => Value::Obj(s.clone()).to_display_string(), None => d.buf.clone() }).unwrap_or_default()
 }
 
 pub fn raw(w: &Value, s: &str) {
@@ -99,7 +101,7 @@ pub fn ea(s: &str) -> String {
 
 fn enum_or_text(v: &Value, ty: &str) -> String {
     match v {
-        Value::Str(s) => s.clone(),
+        Value::Str(s) => s.clone().to_string(),
         v => types::enum_name(ty, v.as_i64()).unwrap_or("").to_lowercase(),
     }
 }
@@ -110,9 +112,13 @@ pub fn writer_method(vm: &mut Vm, name: &str, a: &[Value]) -> Option<R<Value>> {
     const TAG: &str = "System.Web.UI.HtmlTextWriterTag";
     const ATTR: &str = "System.Web.UI.HtmlTextWriterAttribute";
     match name {
-        ".ctor" => return Some(Ok(match a.get(1) { Some(x @ Value::Obj(o)) if matches!(&*o.lock().unwrap(), ObjData::Writer(_)) => x.clone(), _ => new_writer() })),
+        ".ctor" => return Some(Ok(match a.get(1) { Some(x @ Value::Obj(o)) if matches!(&*o.lock().unwrap(), ObjData::Writer(_)) => x.clone(), Some(Value::Obj(o)) if matches!(&*o.lock().unwrap(), ObjData::StringBuilder(_)) => Value::obj(ObjData::Writer(Box::new(WriterData { sink: Some(o.clone()), ..Default::default() }))), _ => new_writer() })),
         "Write" | "WriteLine" => {
-            let t = if a.len() > 2 {
+            let t = if a.len() == 4 && matches!(&a[1], Value::Obj(o) if matches!(&*o.lock().unwrap(), ObjData::Array { .. })) {
+                crate::bcl::text_part(&a[1], a[2].as_i32() as usize, a[3].as_i32() as usize)
+            } else if a.len() == 2 && matches!(&a[1], Value::Obj(o) if matches!(&*o.lock().unwrap(), ObjData::Array { elem_type, .. } if elem_type == "System.Char")) {
+                crate::bcl::text_part(&a[1], 0, usize::MAX / 2)
+            } else if a.len() > 2 {
                 let rest = if a.len() == 3 && !a[2].is_managed() && matches!(&a[2], Value::Obj(o) if matches!(&*o.lock().unwrap(), ObjData::Array { .. })) { a[2].items() } else { a[2..].to_vec() };
                 match vm.string_format(&s(1), &rest) { Ok(t) => t, Err(e) => return Some(Err(e)) }
             } else if a.len() == 2 && !a[1].is_null() {
@@ -129,12 +135,14 @@ pub fn writer_method(vm: &mut Vm, name: &str, a: &[Value]) -> Option<R<Value>> {
         "WriteAttribute" => raw(&w, &format!(" {}=\"{}\"", s(1), if a.get(3).map(|v| v.as_bool()).unwrap_or(false) { ea(&s(2)) } else { s(2) })),
         "WriteStyleAttribute" => raw(&w, &format!("{}:{};", s(1), s(2))),
         "AddAttribute" => attr(&w, &enum_or_text(&a[1], ATTR), s(2)),
-        "AddStyleAttribute" => { let n = match &a[1] { Value::Str(t) => t.clone(), v => css_name(v.as_i32()) }; sty(&w, &n, s(2)) }
+        "AddStyleAttribute" => { let n = match &a[1] { Value::Str(t) => t.clone(), v => css_name(v.as_i32()).into() }; sty(&w, &n, s(2)) }
         "RenderBeginTag" => open(&w, &enum_or_text(&a[1], TAG)),
         "RenderEndTag" => close(&w),
-        "ToString" | "get_InnerWriter" => return Some(Ok(if name == "ToString" { Value::Str(text(&w)) } else { w })),
+        "ToString" | "get_InnerWriter" => return Some(Ok(if name == "ToString" { Value::str(text(&w)) } else { w })),
+        "GetStringBuilder" => return Some(Ok(with(&w, |d| d.sink.clone()).flatten().map(Value::Obj).unwrap_or(w))),
         "Flush" | "Close" | "Dispose" | "set_Indent" | "set_NewLine" => {}
         "get_Indent" => return Some(Ok(Value::I4(0))),
+        "get_NewLine" => return Some(Ok(Value::str("\r\n"))),
         _ => return None,
     }
     Some(Ok(Value::Null))
@@ -155,11 +163,11 @@ pub fn children(vm: &mut Vm, c: &Value, w: &Value) -> R<()> {
         return Ok(());
     };
     let list = kids(c);
-    let mut scope = Scope { this: c.f("$$tc"), container: c.f("$$nc"), vars: vec![] };
+    let mut scope = Scope { this: c.f("$$tc"), container: c.f("$$nc"), vars: vec![], ..Default::default() };
     let mut emit = |vm: &mut Vm, i: usize, s: &mut Scope| -> R<()> {
         match &code.1[i] {
             Segment::Child(k) => if let Some(k) = list.get(*k) { control(vm, k, w)?; },
-            Segment::Expr(e, enc) => { let v = vm.eval(e, s)?; let t = if v.is_null() { String::new() } else { vm.to_s(&v)? }; raw(w, &if *enc { eh(&t) } else { t }); }
+            Segment::Expr(e, enc) => { let v = vm.eval(e, s)?; let ty = vm.type_name(&v); let html = *enc && (ty == "System.Web.HtmlString" || vm.is_type(&ty, "System.Web.IHtmlString")); let v = if html { vm.call_method(&v, "ToHtmlString", vec![])? } else { v }; let t = if v.is_null() { String::new() } else { vm.to_s(&v)? }; raw(w, &if *enc && !html { eh(&t) } else { t }); }
         }
         Ok(())
     };
@@ -179,6 +187,19 @@ pub fn tag_of(c: &Value) -> String {
         "BulletedList" => if matches!(c.gi("BulletStyle"), 1..=5) { "ol".into() } else { "ul".into() },
         _ => { let t = c.gs("TagName"); if t.is_empty() { let n = types::enum_name("System.Web.UI.HtmlTextWriterTag", c.get("TagKey").as_i64()).unwrap_or("Span").to_lowercase(); if n == "unknown" { "span".into() } else { n } } else { t } }
     }
+}
+
+/// The tag of a control whose class may override TagKey or TagName.
+fn real_tag(vm: &mut Vm, c: &Value) -> R<String> {
+    let ty = vm.type_name(c);
+    if vm.is_user_type(&ty) {
+        if vm.resolve_virtual(&ty, "get_TagKey", 0, None).is_some() {
+            let k = vm.call_method(c, "get_TagKey", vec![])?.as_i64();
+            if k != 0 { return Ok(types::enum_name("System.Web.UI.HtmlTextWriterTag", k).unwrap_or("Span").to_lowercase()); }
+        }
+        if vm.resolve_virtual(&ty, "get_TagName", 0, None).is_some() { return Ok(vm.call_method(c, "get_TagName", vec![])?.to_display_string()); }
+    }
+    Ok(tag_of(c))
 }
 
 const BORDER: [&str; 10] = ["", "none", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset"];
@@ -311,7 +332,7 @@ pub fn attributes(vm: &mut Vm, c: &Value, w: &Value) -> R<()> {
         }
         "HyperLink" => {
             inline_block(c, w);
-            if on && !c.gs("NavigateUrl").is_empty() { attr(w, "href", client_url(vm, &c.gs("NavigateUrl"))); }
+            if on && !c.gs("NavigateUrl").is_empty() { attr(w, "href", control_url(vm, c, &c.gs("NavigateUrl"))); }
             if !c.gs("Target").is_empty() { attr(w, "target", c.gs("Target")); }
         }
         "Image" | "ImageButton" | "ImageMap" => {
@@ -323,8 +344,8 @@ pub fn attributes(vm: &mut Vm, c: &Value, w: &Value) -> R<()> {
                 if !click.is_empty() { attr(w, "onclick", click); }
             }
             let src = c.gs("ImageUrl");
-            if !src.is_empty() || sh != "ImageButton" { attr(w, "src", client_url(vm, &src)); }
-            if !c.gs("DescriptionUrl").is_empty() { attr(w, "longdesc", client_url(vm, &c.gs("DescriptionUrl"))); }
+            if !src.is_empty() || sh != "ImageButton" { attr(w, "src", control_url(vm, c, &src)); }
+            if !c.gs("DescriptionUrl").is_empty() { attr(w, "longdesc", control_url(vm, c, &c.gs("DescriptionUrl"))); }
             if !c.gs("AlternateText").is_empty() || c.gb("GenerateEmptyAlternateText") { attr(w, "alt", c.gs("AlternateText")); }
             let al = c.gi("ImageAlign");
             if al > 0 { attr(w, "align", types::enum_name(&wc("ImageAlign"), al as i64).unwrap_or("").to_lowercase()); }
@@ -377,7 +398,8 @@ pub fn table_attributes(c: &Value, w: &Value) {
 
 pub fn begin_tag(vm: &mut Vm, c: &Value, w: &Value) -> R<()> {
     hook(vm, c, "AddAttributesToRender", vec![w.clone()])?;
-    open(w, &tag_of(c));
+    let tag = real_tag(vm, c)?;
+    open(w, &tag);
     Ok(())
 }
 
@@ -387,7 +409,7 @@ pub fn contents(vm: &mut Vm, c: &Value, w: &Value) -> R<()> {
         "Label" | "LinkButton" | "TableCell" | "TableHeaderCell" | "DataControlFieldCell" | "DataControlFieldHeaderCell" => if kids(c).is_empty() { raw(w, &c.gs("Text")); } else { children(vm, c, w)?; },
         "HyperLink" => {
             if !c.gs("ImageUrl").is_empty() {
-                attr(w, "src", client_url(vm, &c.gs("ImageUrl")));
+                attr(w, "src", control_url(vm, c, &c.gs("ImageUrl")));
                 if !c.gs("ToolTip").is_empty() { attr(w, "title", c.gs("ToolTip")); }
                 attr(w, "alt", c.gs("Text"));
                 open(w, "img");
@@ -429,7 +451,7 @@ fn bullets(vm: &mut Vm, c: &Value, w: &Value) -> R<()> {
         match c.gi("DisplayMode") {
             0 => raw(w, &t),
             m => {
-                if tree::enabled(c) { let h = if m == 1 { client_url(vm, &item_text(i, "Value")) } else { match post_options(vm, c, &n.to_string(), true)? { Some(o) => format!("javascript:{}", o), None => post_link(vm, &uid, &n.to_string()) } }; attr(w, "href", h); }
+                if tree::enabled(c) { let h = if m == 1 { control_url(vm, c, &item_text(i, "Value")) } else { match post_options(vm, c, &n.to_string(), true)? { Some(o) => format!("javascript:{}", o), None => post_link(vm, &uid, &n.to_string()) } }; attr(w, "href", h); }
                 if !c.gs("Target").is_empty() && m == 1 { attr(w, "target", c.gs("Target")); }
                 open(w, "a");
                 raw(w, &t);
@@ -717,7 +739,7 @@ fn image_map(vm: &mut Vm, c: &Value, w: &Value) -> R<()> {
         match mode {
             2 => { let h = post_link(vm, &uid, &i.to_string()); attr(w, "href", h); }
             3 => attr(w, "nohref", "nohref"),
-            _ => { attr(w, "href", client_url(vm, &s.gs("NavigateUrl"))); let t = if s.gs("Target").is_empty() { c.gs("Target") } else { s.gs("Target") }; if !t.is_empty() { attr(w, "target", t); } }
+            _ => { attr(w, "href", control_url(vm, c, &s.gs("NavigateUrl"))); let t = if s.gs("Target").is_empty() { c.gs("Target") } else { s.gs("Target") }; if !t.is_empty() { attr(w, "target", t); } }
         }
         attr(w, "title", s.gs("AlternateText"));
         attr(w, "alt", s.gs("AlternateText"));
@@ -739,9 +761,9 @@ fn ad_prepare(vm: &mut Vm, c: &Value) -> R<()> {
     let total: u32 = ads.iter().map(|a| get(a, "Impressions").parse::<u32>().unwrap_or(1).max(1)).sum();
     let mut pick = rand::random::<u32>() % total;
     let ad = ads.iter().find(|a| { let n = get(a, "Impressions").parse::<u32>().unwrap_or(1).max(1); if pick < n { true } else { pick -= n; false } }).unwrap();
-    let url = |vm: &mut Vm, u: String| Value::Str(super::services::resolve_url(vm, &u));
+    let url = |vm: &mut Vm, u: String| Value::str(super::services::resolve_url(vm, &u));
     let (nav, img) = (url(vm, get(ad, "NavigateUrl")), url(vm, get(ad, "ImageUrl")));
-    let e = args(&wc("AdCreatedEventArgs"), &[("NavigateUrl", nav), ("ImageUrl", img), ("AlternateText", Value::Str(get(ad, "AlternateText")))]);
+    let e = args(&wc("AdCreatedEventArgs"), &[("NavigateUrl", nav), ("ImageUrl", img), ("AlternateText", Value::str(get(ad, "AlternateText")))]);
     raise(vm, c, "AdCreated", e.clone())?;
     c.setf("$$ad", e);
     Ok(())
@@ -911,7 +933,7 @@ fn calendar(vm: &mut Vm, c: &Value, w: &Value) -> R<()> {
             let t = ws + i * TICKS_PER_DAY;
             let (_, m, d, ..) = crate::datetime::ticks_to_ymdhms(t);
             let dow = format::day_of_week(t);
-            let day = args(&wc("CalendarDay"), &[("Date", Value::date(t)), ("IsOtherMonth", Value::Bool(m != mo)), ("IsToday", Value::Bool(t == today)), ("IsSelected", Value::Bool(selected.contains(&t))), ("IsWeekend", Value::Bool(dow == 0 || dow == 6)), ("IsSelectable", Value::Bool(on)), ("DayNumberText", Value::Str(d.to_string()))]);
+            let day = args(&wc("CalendarDay"), &[("Date", Value::date(t)), ("IsOtherMonth", Value::Bool(m != mo)), ("IsToday", Value::Bool(t == today)), ("IsSelected", Value::Bool(selected.contains(&t))), ("IsWeekend", Value::Bool(dow == 0 || dow == 6)), ("IsSelectable", Value::Bool(on)), ("DayNumberText", Value::str(d.to_string()))]);
             let cell = tree::new_control(&wc("TableCell"));
             let apply = |vm: &mut Vm, p: &str, on: bool| if on { let s = c.f(&format!("${}", p)); if !s.is_null() { copy_style(vm, &s, &cell, false); } };
             apply(vm, "DayStyle", true);
@@ -930,7 +952,7 @@ fn calendar(vm: &mut Vm, c: &Value, w: &Value) -> R<()> {
                 if let Some(l) = ks.first().filter(|k| short(k) == "LiteralControl") {
                     let col = if cell.gs("ForeColor").is_empty() { color.clone() } else { cell.gs("ForeColor") };
                     let h = link(vm, &day_number(t).to_string(), &l.gs("Text"), &title_of(t), &col);
-                    l.set("Text", Value::Str(h));
+                    l.set("Text", Value::str(h));
                 }
             }
             control(vm, &cell, w)?;
@@ -954,12 +976,14 @@ fn html(vm: &mut Vm, c: &Value, sh: &str, w: &Value) -> R<()> {
     own.sort_by(|a, b| a.0.cmp(&b.0));
     for (k, v) in own {
         c.note(&k, &crate::obj::READS);
+        // Settings of the control itself (ViewStateMode, ClientIDMode, SkinID) are not markup.
+        if types::prop("System.Web.UI.Control", &k).is_some() || sh == "HtmlHead" { continue; }
         let l = match k.as_str() { "HttpEquiv" => "http-equiv".to_string(), o => o.to_lowercase() };
         if matches!(k.as_str(), "ID" | "TagName" | "Type" | "Visible" | "InnerHtml" | "InnerText" | "Items" | "Text" | "Controls" | "Rows" | "Cells" | "CausesValidation" | "ValidationGroup" | "EnableViewState") && !(k == "Rows" && matches!(v, Value::I4(_))) || k == "Name" && sh == "HtmlInputRadioButton" { continue; }
         match v {
             Value::Bool(true) => attr(w, &l, &l),
             Value::I4(n) => attr(w, &l, n.to_string()),
-            Value::Str(s) => attr(w, &l, if matches!(l.as_str(), "src" | "href") { client_url(vm, &s) } else { s }),
+            Value::Str(s) => attr(w, &l, if matches!(l.as_str(), "src" | "href") { control_url(vm, c, &s) } else { s.to_string() }),
             _ => {}
         }
     }
@@ -974,11 +998,11 @@ fn html(vm: &mut Vm, c: &Value, sh: &str, w: &Value) -> R<()> {
     open(w, &tag);
     match sh {
         "HtmlSelect" => options(vm, c, w),
-        "HtmlTitle" => { let t = vm.web.page.gs("Title"); if t.is_empty() { children(vm, c, w)?; } else { raw(w, &eh(&t)); } }
+        "HtmlTitle" => { let t = vm.web.page.gs("Title"); if t.is_empty() { children(vm, c, w)?; } else { raw(w, &t); } }
         "HtmlHead" => {
             let has_title = kids(c).iter().any(|k| short(k) == "HtmlTitle");
             children(vm, c, w)?;
-            if !has_title { raw(w, &format!("<title>{}</title>", eh(&vm.web.page.gs("Title")))); }
+            if !has_title { raw(w, &format!("<title>{}</title>", vm.web.page.gs("Title"))); }
             let css = vm.web.scripts.head_css.clone();
             for s in css.iter().filter(|s| !s.starts_with("tree:")) { raw(w, &format!("<style type=\"text/css\">\r\n{}\r\n</style>", s)); }
             // Generated class rules share one style element.

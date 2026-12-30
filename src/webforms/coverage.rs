@@ -447,7 +447,7 @@ pub fn run(vm: Arc<Mutex<Vm>>, root: &Path, args: &[String]) -> i32 {
     {
         let mut g = vm.lock().unwrap();
         g.soft = !args.iter().any(|a| a == "--hard");
-        g.trace = Some(HashMap::new());
+        g.trace = Some(HashMap::default());
         crate::obj::WATCH.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     let local = Host::Local(vm.clone(), root.to_path_buf());
@@ -519,7 +519,7 @@ fn write_report(vm: &Arc<Mutex<Vm>>, results: &[Outcome], live: bool) -> String 
     let ran = g.ran_refs.clone();
     let mut members: BTreeMap<String, (bool, bool)> = BTreeMap::new();
     for (i, m) in refs.iter().enumerate().filter(|(_, m)| !m.is_field && !g.is_user_type(&m.class_name)) {
-        let failed = trace.get(&(m.class_name.clone(), m.name.clone())).map(|t| t.1 > 0).unwrap_or(false);
+        let failed = trace.get(&(m.class_name.clone().to_string(), m.name.clone().to_string())).map(|t| t.1 > 0).unwrap_or(false);
         let e = members.entry(format!("{}::{}", m.class_name, m.name)).or_default();
         e.0 |= ran.contains(&(i + 1));
         e.1 |= failed;

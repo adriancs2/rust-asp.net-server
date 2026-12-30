@@ -59,7 +59,7 @@ fn is_valid(vm: &mut Vm, c: &Value, sh: &str) -> R<bool> {
         "RegularExpressionValidator" => {
             if v.trim().is_empty() { return Ok(true); }
             let p = format!("^(?:{})$", c.gs("ValidationExpression"));
-            regex::Regex::new(&p).map(|r| r.is_match(&v)).unwrap_or(false)
+            crate::netregex::Re::cached(&p, 0).map(|r| r.is_match(&v)).unwrap_or(false)
         }
         "RangeValidator" => {
             if v.trim().is_empty() { return Ok(true); }
@@ -79,7 +79,7 @@ fn is_valid(vm: &mut Vm, c: &Value, sh: &str) -> R<bool> {
         }
         "CustomValidator" => {
             if raw.is_some() && v.trim().is_empty() && !c.gb("ValidateEmptyText") { return Ok(true); }
-            let e = args(&super::tree::wc("ServerValidateEventArgs"), &[("Value", Value::Str(v)), ("IsValid", Value::Bool(true))]);
+            let e = args(&super::tree::wc("ServerValidateEventArgs"), &[("Value", Value::str(v)), ("IsValid", Value::Bool(true))]);
             super::raise(vm, c, "ServerValidate", e.clone())?;
             e.gb("IsValid")
         }

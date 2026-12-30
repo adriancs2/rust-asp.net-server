@@ -1,3 +1,6 @@
 [env]
 CC = { value = "tools/zig-cc.cmd", relative = true }
 AR = { value = "tools/zig-ar.cmd", relative = true }
+
+# mimalloc prints its build date, which zig refuses by default
+CFLAGS = "-Wno-date-time"

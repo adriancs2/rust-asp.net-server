@@ -289,7 +289,7 @@ impl X64Emitter {
 /// Returns `Ok(CompiledMethod)` if all opcodes in the method are supported by the JIT,
 /// or `Err(reason)` if the method should fall back to the interpreter.
 pub fn try_compile_method(asm: &Assembly, md: &MethodDef) -> Result<CompiledMethod, String> {
-    let body = md.body.as_ref().ok_or("no IL body")?;
+    let body = md.body().ok_or("no IL body")?;
     if !body.eh_clauses.is_empty() {
         return Err("has exception handlers".into());
     }

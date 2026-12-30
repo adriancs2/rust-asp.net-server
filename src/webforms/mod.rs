@@ -2,15 +2,19 @@
 //!
 //! `types` holds the framework's class metadata, `parser` reads markup, `tree` manages controls and view state,
 //! `page` runs the request pipeline, and `render`, `data`, `nav` and `login` implement the controls.
+pub mod config;
 pub mod coverage;
 pub mod data;
 pub mod expr;
 pub mod login;
+pub mod membership;
 pub mod nav;
 pub mod page;
 pub mod parser;
 pub mod props;
+pub mod razor;
 pub mod render;
+pub mod routing;
 pub mod script;
 pub mod services;
 pub mod sources;
@@ -50,8 +54,16 @@ pub struct Scripts {
 
 #[derive(Default)]
 pub struct WebState {
-    pub type_args: Vec<String>,
-    pub ret_hint: String,
+    /// The request goes to a file of the site, not to ASP.NET code
+    pub plain_file: bool,
+    /// Bytes went to the response directly, not text in its encoding
+    pub raw_output: bool,
+    /// The application flushed the response
+    pub flushed: bool,
+    pub type_args: crate::text::Targs,
+    pub ret_hint: crate::text::Name,
+    /// Type of the last parameter of a DateTime constructor, where an enum looks like a number.
+    pub last_param: crate::text::Name,
     pub page: Value,
     pub form_control: Value,
     pub is_postback: bool,
@@ -62,7 +74,15 @@ pub struct WebState {
     pub form: Value,
     pub query: Value,
     pub user: Option<String>,
+    /// HttpContext.User when a ticket or the application set it
+    pub principal: Value,
+    /// HttpRequest.RequestContext after routing
+    pub request_context: Value,
+    /// HttpContext.RemapHandler or HttpContext.Handler set by a module
+    pub handler: Value,
     pub path: String,
+    /// Path and query after HttpContext.RewritePath, otherwise empty
+    pub rewritten: String,
     /// The page that runs: differs from `path` after Server.Transfer.
     pub exec_path: String,
     pub previous: Value,
@@ -86,12 +106,22 @@ pub struct WebState {
     pub started: bool,
 }
 
+impl WebState {
+    /// Exchanges what belongs to one request, when another thread gets the turn.
+    pub fn swap_request(&mut self, o: &mut WebState) {
+        macro_rules! each { ($($f:ident),*) => { $(std::mem::swap(&mut self.$f, &mut o.$f);)* }; }
+        each!(plain_file, raw_output, flushed, type_args, ret_hint, last_param, page, form_control, is_postback, data_stack, validators, validated, scripts, form, query, user, principal);
+        each!(request_context, handler, path, rewritten, exec_path, previous, previous_path, needs_postback, control_state, script_manager, async_target, session_id, last_error, request_items);
+    }
+}
+
 pub fn unimplemented<T>(class: &str, name: &str) -> R<T> {
     Err(format!("Unimplemented external method: {}::{}", class, name))
 }
 
 pub fn static_field(class: &str, name: &str) -> Option<Value> {
     let mode = |n: &str| Value::managed("System.Web.UI.WebControls.WebParts.WebPartDisplayMode").with("Name", Value::str(n));
+    if class.starts_with("System.Drawing.") { return crate::drawing::field(class, name); }
     Some(match (class, name) {
         ("System.Web.UI.WebControls.WebParts.WebPartManager", n) => mode(n.strip_suffix("DisplayMode")?),
         ("System.Web.UI.HtmlTextWriter", "DefaultTabString") => Value::str("\t"),
@@ -129,7 +159,7 @@ pub fn dispatch(vm: &mut Vm, class: &str, name: &str, a: &[Value]) -> Option<Ret
         return Some(wrap(construct(vm, class, a)));
     }
     let this = a.first().cloned().unwrap_or(Value::Null);
-    if !this.is_managed() {
+    if !this.is_managed() || !this.is_a(class) {
         return static_method(vm, class, name, a).map(wrap);
     }
     if let Some(e) = name.strip_prefix("add_") {
@@ -159,14 +189,15 @@ pub fn dispatch(vm: &mut Vm, class: &str, name: &str, a: &[Value]) -> Option<Ret
     }
     // The call names a base class, so an override in the application must not run again.
     match base_method(vm, &this, name, &a[1..]) {
-        Err(m) if m.starts_with("Unimplemented") => Some(Err(format!("Unimplemented external method: {}::{}", class, name))),
+        // Name the class of the call, but keep the message of a failure further down.
+        Err(m) if m == format!("Unimplemented external method: {}::{}", this.ftype(), name) => Some(Err(format!("Unimplemented external method: {}::{}", class, name))),
         r => Some(wrap(r)),
     }
 }
 
 fn construct(vm: &mut Vm, class: &str, a: &[Value]) -> R<Value> {
     if types::is_a(class, "System.Web.UI.HtmlTextWriter") {
-        return Ok(Value::obj(ObjData::Writer(WriterData::default())));
+        return Ok(Value::obj(ObjData::Writer(Box::new(WriterData::default()))));
     }
     let derived = a[0].is_managed();
     let c = if derived { a[0].clone() } else { Value::managed(class) };
@@ -209,10 +240,10 @@ fn static_method(vm: &mut Vm, class: &str, name: &str, a: &[Value]) -> Option<R<
     let num = |t: &str| t.trim_end_matches(|c: char| c.is_ascii_alphabetic() || c == '%').parse::<f64>().unwrap_or(0.0);
     match (class, name) {
         ("System.Web.UI.WebControls.Unit", _) => Some(Ok(match name {
-            "Pixel" => Value::Str(format!("{}px", s(0))),
-            "Percentage" => Value::Str(format!("{}%", s(0))),
-            "Point" => Value::Str(format!("{}pt", s(0))),
-            "Parse" | "op_Implicit" | "ToString" => Value::Str(props::unit(&s(0))),
+            "Pixel" => Value::str(format!("{}px", s(0))),
+            "Percentage" => Value::str(format!("{}%", s(0))),
+            "Point" => Value::str(format!("{}pt", s(0))),
+            "Parse" | "op_Implicit" | "ToString" => Value::str(props::unit(&s(0))),
             "get_Value" => Value::R8(num(&s(0))),
             "get_IsEmpty" => Value::Bool(s(0).is_empty()),
             "get_Type" => Value::I4(match s(0).trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == '-') { "pt" => 2, "pc" => 3, "in" => 4, "mm" => 5, "cm" => 6, "%" => 7, "em" => 8, "ex" => 9, _ => 1 }),
@@ -220,8 +251,8 @@ fn static_method(vm: &mut Vm, class: &str, name: &str, a: &[Value]) -> Option<R<
             "op_Inequality" => Value::Bool(s(0) != s(1)),
             _ => return None,
         })),
-        ("System.Web.UI.WebControls.FontUnit", "Point") => Some(Ok(Value::Str(format!("{}pt", s(0))))),
-        ("System.Web.UI.WebControls.FontUnit", "op_Implicit" | "Parse" | "ToString") => Some(Ok(Value::Str(s(0)))),
+        ("System.Web.UI.WebControls.FontUnit", "Point") => Some(Ok(Value::str(format!("{}pt", s(0))))),
+        ("System.Web.UI.WebControls.FontUnit", "op_Implicit" | "Parse" | "ToString") => Some(Ok(Value::str(s(0)))),
         ("System.Web.UI.WebControls.FontUnit", _) if name.starts_with("get_") => Some(Ok(Value::str(&name[4..]))),
         ("System.Web.UI.DataBinder", "Eval") => Some(vm.data_eval(&a[0], &s(1), a.get(2).map(|f| f.to_display_string()).as_deref())),
         ("System.Web.UI.DataBinder", "GetPropertyValue") => Some(vm.data_member(&a[0], &s(1))),
@@ -285,6 +316,7 @@ pub fn base_method(vm: &mut Vm, c: &Value, name: &str, a: &[Value]) -> R<Value> 
         "RenderControl" => { render::control(vm, c, &arg(0))?; nil }
         "RenderChildren" => { render::children(vm, c, &arg(0))?; nil }
         "RenderContents" => { render::contents(vm, c, &arg(0))?; nil }
+        "RenderAttributes" => { script::write_attributes(vm, c, &arg(0))?; nil }
         "RenderBeginTag" => { render::begin_tag(vm, c, &arg(0))?; nil }
         "RenderEndTag" => { render::close(&arg(0)); nil }
         "AddAttributesToRender" => { render::attributes(vm, c, &arg(0))?; nil }
@@ -297,10 +329,10 @@ pub fn base_method(vm: &mut Vm, c: &Value, name: &str, a: &[Value]) -> R<Value> 
         "RaisePostBackEvent" => { if sh == "Page" { page::raise_postback(vm, &arg(0), &arg(1).to_display_string())?; } else { postback_event(vm, c, &sh, &arg(0).to_display_string())?; } nil }
         "LoadPostData" => post_data(vm, c, &sh, &arg(0).to_display_string()).map(Value::Bool),
         "RaisePostDataChangedEvent" => { changed_event(vm, c, &sh)?; nil }
-        "ResolveUrl" => Ok(Value::Str(services::resolve_url(vm, &arg(0).to_display_string()))),
-        "ResolveClientUrl" => Ok(Value::Str(services::client_url(vm, &arg(0).to_display_string()))),
-        "MapPath" | "MapPathSecure" => Ok(Value::Str(services::map_path(vm, &arg(0).to_display_string()))),
-        "LoadControl" => page::load_control(vm, &arg(0).to_display_string()),
+        "ResolveUrl" => Ok(Value::str(services::absolute_url(vm, c, &arg(0).to_display_string()))),
+        "ResolveClientUrl" => Ok(Value::str(services::control_url(vm, c, &arg(0).to_display_string()))),
+        "MapPath" | "MapPathSecure" => Ok(Value::str(services::map_path(vm, &arg(0).to_display_string()))),
+        "LoadControl" => page::load_control(vm, c, &arg(0).to_display_string()),
         "LoadTemplate" => Err("Unimplemented external method: System.Web.UI.TemplateControl::LoadTemplate".into()),
         "ParseControl" => page::parse_control(vm, c, &arg(0).to_display_string()),
         "InstantiateIn" => { tree::instantiate(vm, c, &arg(0))?; nil }
@@ -310,7 +342,7 @@ pub fn base_method(vm: &mut Vm, c: &Value, name: &str, a: &[Value]) -> R<Value> 
         "GetDataItem" => Ok(vm.web.data_stack.last().cloned().unwrap_or(Value::Null)),
         "Eval" => { let item = vm.web.data_stack.last().cloned().unwrap_or(Value::Null); vm.data_eval(&item, &arg(0).to_display_string(), a.get(1).map(|f| f.to_display_string()).as_deref()) }
         "Focus" => { let id = tree::client_id(c); vm.web.scripts.startup.push(("focus".into(), format!("WebForm_AutoFocus('{}');", id))); vm.web.scripts.web_forms = true; nil }
-        "GetType" => Ok(Value::Str(vm.type_name(c))),
+        "GetType" => Ok(Value::str(vm.type_name(c))),
         "ApplyStyle" | "MergeStyle" | "CopyFrom" | "MergeWith" => { render::copy_style(vm, &arg(0), c, matches!(name, "MergeStyle" | "MergeWith")); nil }
         "AddCssClass" => { let v = format!("{} {}", c.gs("CssClass"), arg(0).to_display_string()); props::set(vm, c, "CssClass", Value::str(v.trim()))?; nil }
         "ClearSelection" => { props::select_only(c, None); nil }
@@ -318,7 +350,7 @@ pub fn base_method(vm: &mut Vm, c: &Value, name: &str, a: &[Value]) -> R<Value> 
         "GetAttribute" => { let at = props::collection(vm, c, "Attributes"); Ok(at.map(|m| m.get(&arg(0))).flatten().unwrap_or(Value::Null)) }
         "SetAttribute" => { props::set_attribute(vm, c, &arg(0).to_display_string(), &arg(1).to_display_string()); nil }
         "Equals" => Ok(Value::Bool(c.same(&arg(0)) || sh == "ListItem" && props::item_text(c, "Value") == props::item_text(&arg(0), "Value"))),
-        "ToString" => Ok(match sh.as_str() { "ListItem" => Value::Str(props::item_text(c, "Text")), _ => Value::Str(vm.type_name(c)) }),
+        "ToString" => Ok(match sh.as_str() { "ListItem" => Value::str(props::item_text(c, "Text")), _ => Value::str(vm.type_name(c)) }),
         "GetHashCode" => Ok(Value::I4(0)),
         "SetRenderMethodDelegate" => nil,
         _ => {
@@ -406,7 +438,7 @@ fn post_data(vm: &mut Vm, c: &Value, sh: &str, key: &str) -> R<bool> {
             if sh == "TextBox" && (c.gb("ReadOnly") || !on) { return Ok(false); }
             let old = props::get(vm, c, prop).unwrap_or(Ok(Value::Null))?.to_display_string();
             if old == v { return Ok(false); }
-            props::set(vm, c, prop, Value::Str(v))?;
+            props::set(vm, c, prop, Value::str(v))?;
             Ok(true)
         }
         "CheckBox" | "HtmlInputCheckBox" => {

@@ -5,6 +5,7 @@ use super::services::{self, client_url, default_url, login_url, redirect, sign_i
 use super::tree::{self, add_child, args, client_id, enabled, event_args, instantiate, kids, new_control, raise, set_tracked, short, unique_id, wc, R};
 use super::{hook, nav, types, validate};
 use crate::obj;
+use crate::text::Name;
 use crate::value::{RefTarget, Value};
 use crate::vm::{throw, Vm};
 
@@ -26,11 +27,16 @@ pub fn provider(vm: &mut Vm, section: &str) -> R<Value> {
         return throw("System.Configuration.ConfigurationErrorsException", format!("Default provider '{}' was not found.", name));
     };
     let ty = e.attr("type").unwrap_or("").split(',').next().unwrap_or("").trim().to_string();
+    let cfg = obj::name_values(e.attrs.iter().filter(|a| !matches!(a.0.as_str(), "name" | "type")).cloned());
+    if ty == super::membership::SQL {
+        let p = super::membership::create(vm, &name, &cfg)?;
+        vm.web.providers.insert(section.into(), p.clone());
+        return Ok(p);
+    }
     if !vm.is_user_type(&ty) {
         return super::unimplemented(&ty, "Initialize");
     }
     let p = vm.new_object(&ty, vec![])?;
-    let cfg = obj::name_values(e.attrs.iter().filter(|a| !matches!(a.0.as_str(), "name" | "type")).cloned());
     vm.call_method(&p, "Initialize", vec![Value::str(name.as_str()), cfg])?;
     vm.web.providers.insert(section.into(), p.clone());
     Ok(p)
@@ -46,7 +52,7 @@ fn membership(vm: &mut Vm) -> R<Value> {
 pub fn provider_base(_vm: &mut Vm, _class: &str, name: &str, a: &[Value]) -> Option<R<Value>> {
     Some(Ok(match name {
         ".ctor" => Value::Null,
-        "Initialize" => { a[0].set("Name", a[1].clone()); if let Some(d) = obj::nv_get(&a[2], "description") { a[0].set("Description", Value::Str(d)); } Value::Null }
+        "Initialize" => { a[0].set("Name", a[1].clone()); if let Some(d) = obj::nv_get(&a[2], "description") { a[0].set("Description", Value::str(d)); } Value::Null }
         "get_Name" | "get_Description" => a[0].get(&name[4..]),
         "OnValidatingPassword" => Value::Null,
         _ => return None,
@@ -55,9 +61,9 @@ pub fn provider_base(_vm: &mut Vm, _class: &str, name: &str, a: &[Value]) -> Opt
 
 /// Calls a provider method whose last parameter is `out`.
 fn with_out(vm: &mut Vm, p: &Value, name: &str, mut a: Vec<Value>) -> R<(Value, Value)> {
-    let slot = ("$out".to_string(), name.to_string());
-    vm.statics.insert(slot.clone(), Value::I4(0));
-    a.push(Value::Ref(RefTarget::StaticField(slot.0.clone(), slot.1.clone())));
+    let slot = (Name::new("$out"), Name::new(name));
+    vm.statics.insert(slot, Value::I4(0));
+    a.push(Value::Ref(RefTarget::StaticField(slot.0, slot.1)));
     let r = vm.call_method(p, name, a)?;
     Ok((r, vm.statics.remove(&slot).unwrap_or(Value::Null)))
 }
@@ -65,7 +71,7 @@ fn with_out(vm: &mut Vm, p: &Value, name: &str, mut a: Vec<Value>) -> R<(Value, 
 fn find_user(vm: &mut Vm, name: &str) -> R<Value> {
     let p = membership(vm)?;
     let ty = vm.type_name(&p);
-    let sig = ["System.String".to_string(), "System.Boolean".to_string()];
+    let sig = [Name::new("System.String"), Name::new("System.Boolean")];
     match vm.resolve_virtual(&ty, "GetUser", 2, Some(&sig)) {
         Some((asm_id, m)) => Ok(vm.exec_method_def(asm_id, m, vec![p, Value::str(name), Value::Bool(false)])?.unwrap_or(Value::Null)),
         None => Ok(Value::Null),
@@ -82,7 +88,14 @@ pub fn statics(vm: &mut Vm, class: &str, name: &str, a: &[Value]) -> Option<R<Va
             Some(match name {
                 "get_Provider" => Ok(p),
                 "GetAllUsers" => with_out(vm, &p, name, vec![Value::I4(0), Value::I4(i32::MAX)]).map(|r| r.0),
+                "GeneratePassword" => Ok(Value::str(super::membership::generate_password(a[0].as_i32().clamp(1, 128) as usize, a[1].as_i32().max(0) as usize))),
+                "GetUser" if vm.type_name(&p) == super::membership::SQL => {
+                    let (who, touch) = match a { [] => (Value::Null, true), [v] if !v.is_str() => (Value::Null, v.as_bool()), [v] => (v.clone(), false), [v, t, ..] => (v.clone(), t.as_bool()) };
+                    let who = if who.is_null() { Value::str(vm.web.user.clone().unwrap_or_default()) } else { who };
+                    vm.call_method(&p, "GetUser", vec![who, Value::Bool(touch)])
+                }
                 "GetUser" => { let u = if a.is_empty() || !a[0].is_str() { vm.web.user.clone().unwrap_or_default() } else { s(0) }; find_user(vm, &u) }
+                "CreateUser" if a.len() >= 6 => { let mut x = a.to_vec(); if x.len() == 6 || matches!(x.get(6), Some(Value::Ref(_))) { x.insert(6, Value::Null); } vm.call_method(&p, name, x) }
                 "CreateUser" => create_user(vm, &s(0), &s(1), &s(2), &s(3), &s(4)).map(|r| r.0),
                 "DeleteUser" => vm.call_method(&p, name, vec![a[0].clone(), Value::Bool(true)]),
                 "ValidateUser" | "GetUserNameByEmail" | "UpdateUser" => vm.call_method(&p, name, a.to_vec()),
@@ -93,7 +106,7 @@ pub fn statics(vm: &mut Vm, class: &str, name: &str, a: &[Value]) -> Option<R<Va
         "System.Web.Security.Roles" => {
             let p = match provider(vm, "roleManager") { Ok(p) => p, Err(e) => return Some(Err(e)) };
             if name == "get_Enabled" { return Some(Ok(Value::Bool(!p.is_null()))); }
-            let me = Value::Str(vm.web.user.clone().unwrap_or_default());
+            let me = Value::str(vm.web.user.clone().unwrap_or_default());
             Some(match (name, a.len()) {
                 ("IsUserInRole", 1) => vm.call_method(&p, name, vec![me, a[0].clone()]),
                 ("GetRolesForUser", 0) => vm.call_method(&p, name, vec![me]),
@@ -106,9 +119,9 @@ pub fn statics(vm: &mut Vm, class: &str, name: &str, a: &[Value]) -> Option<R<Va
             "SetAuthCookie" => { sign_in(vm, &s(0), a[1].as_bool()); nil() }
             "RedirectFromLoginPage" => { sign_in(vm, &s(0), a[1].as_bool()); let u = return_url(vm); Some(Err(redirect(vm, &u))) }
             "RedirectToLoginPage" => { let u = login_redirect(vm); Some(Err(redirect(vm, &u))) }
-            "get_LoginUrl" => Some(Ok(Value::Str(login_url(vm)))),
-            "get_DefaultUrl" => Some(Ok(Value::Str(default_url(vm)))),
-            "GetRedirectUrl" => Some(Ok(Value::Str(return_url(vm)))),
+            "get_LoginUrl" => Some(Ok(Value::str(login_url(vm)))),
+            "get_DefaultUrl" => Some(Ok(Value::str(default_url(vm)))),
+            "GetRedirectUrl" => Some(Ok(Value::str(return_url(vm)))),
             _ => None,
         },
         _ => None,
@@ -147,7 +160,7 @@ fn text_box(vm: &mut Vm, holder: &Value, id: &str, password: bool, value: Value)
 
 fn required(vm: &mut Vm, holder: &Value, target: &str, message: &str, group: &str) -> R<()> {
     let v = new_control(&wc("RequiredFieldValidator"));
-    for (k, x) in [("ID", format!("{}Required", target)), ("ControlToValidate", target.into()), ("ErrorMessage", message.into()), ("ToolTip", message.into()), ("Text", "*".into()), ("ValidationGroup", group.into())] { v.set(k, Value::Str(x)); }
+    for (k, x) in [("ID", format!("{}Required", target)), ("ControlToValidate", target.into()), ("ErrorMessage", message.into()), ("ToolTip", message.into()), ("Text", "*".into()), ("ValidationGroup", group.into())] { v.set(k, Value::str(x)); }
     add_child(vm, holder, &v, None)
 }
 
@@ -255,7 +268,7 @@ fn build_templated_steps(vm: &mut Vm, c: &Value) -> R<()> {
         if short(&s) == "TemplatedWizardStep" && kids(&s).is_empty() {
             let h = new_control(&wc("CompositeControl"));
             // The framework numbers these containers after three controls of its own.
-            h.setf("$$auto", Value::Str(format!("ctl{:02}", n)));
+            h.setf("$$auto", Value::str(format!("ctl{:02}", n)));
             n += 1;
             h.setf("$$made", Value::Bool(true));
             instantiate(vm, &s.get("ContentTemplate"), &h)?;
@@ -356,7 +369,7 @@ fn status_view(vm: &Vm, c: &Value) {
         let img = c.gs(if login { "LoginImageUrl" } else { "LogoutImageUrl" });
         let text = c.get(if login { "LoginText" } else { "LogoutText" });
         b.set("Visible", Value::Bool(login != user && b.f("$$image").as_bool() != img.is_empty()));
-        if b.f("$$image").as_bool() { b.set("ImageUrl", Value::Str(img)); b.set("AlternateText", text); } else { b.set("Text", text); }
+        if b.f("$$image").as_bool() { b.set("ImageUrl", Value::str(img)); b.set("AlternateText", text); } else { b.set("Text", text); }
     }
 }
 
@@ -412,9 +425,9 @@ fn build_wizard(vm: &mut Vm, c: &Value) -> R<()> {
             let k = new_control(&wc("LinkButton"));
             k.set("ID", Value::str("SideBarButton"));
             let t = s.gs("Title");
-            k.set("Text", Value::Str(if t.is_empty() { s.gs("ID") } else { t }));
+            k.set("Text", Value::Str(if t.is_empty() { s.gs("ID").into() } else { t.into() }));
             k.set("CommandName", Value::str("MoveTo"));
-            k.set("CommandArgument", Value::Str(i.to_string()));
+            k.set("CommandArgument", Value::str(i.to_string()));
             k.set("CausesValidation", Value::Bool(false));
             if step_type(c, i) == 1 { k.set("Enabled", Value::Bool(false)); }
             add_child(vm, &it, &k, None)?;
@@ -528,7 +541,7 @@ fn adopt_parts(vm: &mut Vm, zone: &Value) -> R<()> {
     for k in zone.f("$$pending").items() {
         let part = if k.is_a("System.Web.UI.WebControls.WebParts.WebPart") { k.clone() } else {
             let p = new_control("System.Web.UI.WebControls.WebParts.GenericWebPart");
-            p.set("ID", Value::Str(format!("gwp{}", k.gs("ID"))));
+            p.set("ID", Value::str(format!("gwp{}", k.gs("ID"))));
             for (a, prop) in [("title", "Title"), ("description", "Description")] { if let Some(Some(t)) = k.f("$Attributes").map(|m| m.remove(&Value::str(a))) { p.set(prop, t); } }
             add_child(vm, &p, &k, None)?;
             p
@@ -597,13 +610,13 @@ pub fn get(vm: &mut Vm, c: &Value, sh: &str, name: &str) -> Option<R<Value>> {
     let coll = |ty: &str, l: Vec<Value>| { let v = Value::managed(ty); v.setf("$items", Value::list(l)); v };
     let create = || part(c, "CreateUserStepContainer");
     match (sh, name) {
-        ("Login", "UserName") => ok(Value::Str({ let t = tree::find_control(vm, c, "UserName").ok()?; t.gs("Text") })),
-        ("Login", "Password") => ok(Value::Str({ let t = tree::find_control(vm, c, "Password").ok()?; t.gs("Text") })),
-        ("PasswordRecovery", "UserName") => ok(if c.has("UserNameValue") { c.get("UserNameValue") } else { Value::Str(field_text(&part(c, "UserNameContainerID"), "UserName")) }),
-        ("PasswordRecovery", "Answer") => ok(Value::Str(field_text(&part(c, "QuestionContainerID"), "Answer"))),
-        ("ChangePassword", "CurrentPassword" | "NewPassword" | "ConfirmNewPassword") => ok(Value::Str(field_text(&part(c, "ChangePasswordContainerID"), name))),
-        ("ChangePassword", "UserName") => ok(Value::Str(vm.web.user.clone().unwrap_or_default())),
-        ("CreateUserWizard", "UserName" | "Email" | "Question" | "Answer" | "Password" | "ConfirmPassword") => { let k = format!("Kept{}", name); ok(if c.has(&k) { c.get(&k) } else { Value::Str(field_text(&create(), name)) }) }
+        ("Login", "UserName") => ok(Value::Str({ let t = tree::find_control(vm, c, "UserName").ok()?; t.gs("Text").into() })),
+        ("Login", "Password") => ok(Value::Str({ let t = tree::find_control(vm, c, "Password").ok()?; t.gs("Text").into() })),
+        ("PasswordRecovery", "UserName") => ok(if c.has("UserNameValue") { c.get("UserNameValue") } else { Value::str(field_text(&part(c, "UserNameContainerID"), "UserName")) }),
+        ("PasswordRecovery", "Answer") => ok(Value::str(field_text(&part(c, "QuestionContainerID"), "Answer"))),
+        ("ChangePassword", "CurrentPassword" | "NewPassword" | "ConfirmNewPassword") => ok(Value::str(field_text(&part(c, "ChangePasswordContainerID"), name))),
+        ("ChangePassword", "UserName") => ok(Value::str(vm.web.user.clone().unwrap_or_default())),
+        ("CreateUserWizard", "UserName" | "Email" | "Question" | "Answer" | "Password" | "ConfirmPassword") => { let k = format!("Kept{}", name); ok(if c.has(&k) { c.get(&k) } else { Value::str(field_text(&create(), name)) }) }
         ("CreateUserWizard", "CreateUserStep") => ok(steps(c).into_iter().find(|s| short(s) == "CreateUserWizardStep").unwrap_or(Value::Null)),
         ("Wizard" | "CreateUserWizard", "ActiveStepIndex") => ok(if c.f("$$step").is_null() { c.get(name) } else { c.f("$$step") }),
         ("Wizard" | "CreateUserWizard", "ActiveStep") => ok(steps(c).get(c.f("$$step").as_i32().max(0) as usize).cloned().unwrap_or(Value::Null)),
@@ -612,7 +625,7 @@ pub fn get(vm: &mut Vm, c: &Value, sh: &str, name: &str) -> Option<R<Value>> {
         ("WebPartManager", "Zones") => ok(coll("System.Web.UI.WebControls.WebParts.WebPartZoneCollection", c.f("$$zones").items())),
         ("WebPartManager", "DisplayMode") => ok(super::static_field("System.Web.UI.WebControls.WebParts.WebPartManager", "BrowseDisplayMode")?),
         ("WebPartZone", "WebParts") => ok(coll("System.Web.UI.WebControls.WebParts.WebPartCollection", c.f("$$parts").items())),
-        ("GenericWebPart" | "WebPart", "DisplayTitle") => ok(Value::Str(part_title(c))),
+        ("GenericWebPart" | "WebPart", "DisplayTitle") => ok(Value::str(part_title(c))),
         ("GenericWebPart", "ChildControl") => ok(kids(c).into_iter().next().unwrap_or(Value::Null)),
         ("MembershipUser", "IsOnline") => ok(Value::Bool(false)),
         _ => None,
@@ -651,7 +664,7 @@ pub fn method(vm: &mut Vm, c: &Value, sh: &str, name: &str, a: &[Value]) -> Opti
         ("Wizard" | "CreateUserWizard", "GetStepType") => { let i = a.get(1).map(|v| v.as_i32()).unwrap_or_else(|| arg(0).as_i32()); Some(Ok(Value::I4(step_type(c, i as usize)))) }
         ("Wizard" | "CreateUserWizard", "GetHistory") => Some(Ok(Value::list(c.f("$$history").items().iter().rev().filter_map(|i| steps(c).get(i.as_i32() as usize).cloned()).collect()))),
         ("MembershipUser", "ToString") => Some(Ok(c.get("UserName"))),
-        ("MembershipUser", "ChangePassword" | "GetPassword" | "ResetPassword") => { let p = match membership(vm) { Ok(p) => p, Err(e) => return Some(Err(e)) }; let mut x = vec![c.get("UserName")]; x.extend(a.iter().cloned()); if a.is_empty() { x.push(Value::Null); } Some(vm.call_method(&p, name, x)) }
+        ("MembershipUser", "ChangePassword" | "GetPassword" | "ResetPassword" | "UnlockUser" | "ChangePasswordQuestionAndAnswer") => { let p = match membership(vm) { Ok(p) => p, Err(e) => return Some(Err(e)) }; let mut x = vec![c.get("UserName")]; x.extend(a.iter().cloned()); if a.is_empty() && name != "UnlockUser" { x.push(Value::Null); } let r = vm.call_method(&p, name, x); if name == "UnlockUser" && matches!(&r, Ok(v) if v.as_bool()) { c.set("IsLockedOut", Value::Bool(false)); } Some(r) }
         _ => None,
     }
 }
@@ -748,10 +761,10 @@ fn register(vm: &mut Vm, c: &Value) -> R<()> {
         raise(vm, c, "CreateUserError", args(&wc("CreateUserErrorEventArgs"), &[("CreateUserError", Value::I4(status as i32))]))?;
         let m = types::enum_name("System.Web.Security.MembershipCreateStatus", status).unwrap_or("");
         let text = match m { "DuplicateUserName" => c.gs("DuplicateUserNameErrorMessage"), "DuplicateEmail" => c.gs("DuplicateEmailErrorMessage"), "InvalidPassword" => { let p = membership(vm)?; let a = vm.call_method(&p, "get_MinRequiredPasswordLength", vec![])?; let b = vm.call_method(&p, "get_MinRequiredNonAlphanumericCharacters", vec![])?; vm.string_format(&c.gs("InvalidPasswordErrorMessage"), &[a, b])? } "InvalidEmail" => c.gs("InvalidEmailErrorMessage"), "InvalidQuestion" => c.gs("InvalidQuestionErrorMessage"), "InvalidAnswer" => c.gs("InvalidAnswerErrorMessage"), _ => c.gs("UnknownErrorMessage") };
-        c.setf("$$error", Value::Str(text));
+        c.setf("$$error", Value::str(text));
         return Ok(());
     }
-    for n in ["UserName", "Email", "Question"] { set_tracked(c, &format!("Kept{}", n), Value::Str(t(n))); }
+    for n in ["UserName", "Email", "Question"] { set_tracked(c, &format!("Kept{}", n), Value::str(t(n))); }
     raise(vm, c, "CreatedUser", event_args())?;
     if c.gb("LoginCreatedUser") { sign_in(vm, &t("UserName"), false); vm.web.user = Some(t("UserName")); }
     move_to(vm, c, 1)
@@ -779,7 +792,7 @@ fn recover(vm: &mut Vm, c: &Value) -> R<()> {
     let e = cancel_args();
     raise(vm, c, "VerifyingAnswer", e.clone())?;
     if e.gb("Cancel") { return Ok(()); }
-    let a = Value::Str(field_text(&part(c, "QuestionContainerID"), "Answer"));
+    let a = Value::str(field_text(&part(c, "QuestionContainerID"), "Answer"));
     send_password(vm, c, &p, a)
 }
 
@@ -811,13 +824,13 @@ fn change_password(vm: &mut Vm, c: &Value) -> R<()> {
     let h = part(c, "ChangePasswordContainerID");
     let user = vm.web.user.clone().unwrap_or_else(|| field_text(&h, "UserName"));
     let p = membership(vm)?;
-    let ok = vm.call_method(&p, "ChangePassword", vec![Value::Str(user), Value::Str(field_text(&h, "CurrentPassword")), Value::Str(field_text(&h, "NewPassword"))])?.as_bool();
+    let ok = vm.call_method(&p, "ChangePassword", vec![Value::str(user), Value::str(field_text(&h, "CurrentPassword")), Value::str(field_text(&h, "NewPassword"))])?.as_bool();
     if !ok {
         raise(vm, c, "ChangePasswordError", event_args())?;
         let a = vm.call_method(&p, "get_MinRequiredPasswordLength", vec![])?;
         let b = vm.call_method(&p, "get_MinRequiredNonAlphanumericCharacters", vec![])?;
         let t = vm.string_format(&c.gs("ChangePasswordFailureText"), &[a, b])?;
-        c.setf("$$error", Value::Str(t));
+        c.setf("$$error", Value::str(t));
         return Ok(());
     }
     raise(vm, c, "ChangedPassword", event_args())?;
@@ -856,7 +869,7 @@ pub fn render(vm: &mut Vm, c: &Value, sh: &str, w: &Value) -> R<bool> {
             attr(w, "id", client_id(c));
             add_style(w, c);
             open(w, "span");
-            let t = vm.string_format(&c.gs("FormatString"), &[Value::Str(u)])?;
+            let t = vm.string_format(&c.gs("FormatString"), &[Value::str(u)])?;
             raw(w, &eh(&t));
             close(w);
         }
