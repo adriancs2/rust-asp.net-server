@@ -162,15 +162,23 @@ fn main() {
         return;
     }
 
-    let mut options = ServerOptions::new(format!("127.0.0.1:{}", port));
+    let host = args
+        .windows(2)
+        .find(|w| w[0] == "--host")
+        .map(|w| w[1].clone())
+        .or_else(|| env::var("RUST_ASPNET_HOST").ok())
+        .unwrap_or_else(|| "127.0.0.1".to_string());
+    let mut options = ServerOptions::new(format!("{}:{}", host, port));
     // Browsers try the IPv6 address of "localhost" first.
-    let v6 = format!("[::1]:{}", port);
-    if std::net::TcpListener::bind(&v6).is_ok() { options.bindings.push(v6); }
+    if host == "127.0.0.1" {
+        let v6 = format!("[::1]:{}", port);
+        if std::net::TcpListener::bind(&v6).is_ok() { options.bindings.push(v6); }
+    }
     options.content_root = app_root.clone();
     options.server_header = None; // Pageless hardening: hide server header
     options.log = Some(default_log);
 
-    println!("rust-aspnet-server (powered by rusthttp) listening on http://127.0.0.1:{}/", port);
+    println!("rust-aspnet-server (powered by rusthttp) listening on http://{}:{}/", host, port);
     println!(
         "Zero .NET runtime. Zero Mono. Executing {}",
         dll_path.file_name().unwrap().to_string_lossy()

@@ -1,6 +1,6 @@
 [env]
-CC = { value = "tools/zig-cc.cmd", relative = true }
-AR = { value = "tools/zig-ar.cmd", relative = true }
+CC_x86_64_pc_windows_gnu = { value = "tools/zig-cc.cmd", relative = true }
+AR_x86_64_pc_windows_gnu = { value = "tools/zig-ar.cmd", relative = true }
 
 # mimalloc prints its build date, which zig refuses by default
-CFLAGS = "-Wno-date-time"
+CFLAGS_x86_64_pc_windows_gnu = "-Wno-date-time"
