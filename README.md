@@ -124,7 +124,7 @@ HTTP Traffic (Port 8080)                  Web Admin UI (Port 9090)
 
 ### v3 (30 December 2026): Cross-Platform DotNetNuke (DNN 10.4.1), SQL Server & VM Optimization
 
-The server now runs **DotNetNuke (DNN Platform 10.4.1)** directly from its compiled `.NET Framework 4.8` DLLs on both **Windows and Ubuntu Linux** (with or without Windows, with or without IIS, and with zero .NET runtime or Mono):
+The server now runs **DotNetNuke (DNN Platform 10.4.1)** directly from its compiled `.NET Framework 4.8` DLLs on both **Windows and Ubuntu Linux** (with or without Windows, no IIS, no iisexpress, and with zero .NET runtime or Mono):
 
 - Public pages, FormsAuthentication login/logoff, PersonaBar admin panels, Activity Feed / Friends / Messages, **48/48** admin write operations, **17/17** File Management checks, and persistent `DNN_HTML` editing all pass with 0 unhandled 500s.
 - Added a cross-platform ODBC `System.Data.SqlClient` shim (Windows `odbc32.dll` + Linux dynamic `libodbc.so.2` / `ODBC Driver 18 for SQL Server`), Linux path normalization and case-insensitive file/static resolution, `IHttpModule` pipeline, `System.Linq.Expressions` interpreter, `System.Drawing`, XML DOM/`XmlSerializer`, and 30+ expanded BCL/Web Forms modules.
