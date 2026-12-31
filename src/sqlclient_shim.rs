@@ -59,6 +59,105 @@ const SQL_VARBINARY: SQLSMALLINT = -3;
 const SQL_LONGVARBINARY: SQLSMALLINT = -4;
 const SQL_C_BINARY: SQLSMALLINT = -2;
 
+#[cfg(unix)]
+mod unix_odbc {
+    use super::*;
+    use std::ffi::c_char;
+    use std::sync::OnceLock;
+
+    const RTLD_NOW: i32 = 2;
+
+    extern "C" {
+        fn dlopen(filename: *const c_char, flags: i32) -> *mut c_void;
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    }
+
+    pub struct Api {
+        pub alloc_handle: unsafe extern "C" fn(SQLSMALLINT, SQLHANDLE, *mut SQLHANDLE) -> SQLRETURN,
+        pub free_handle: unsafe extern "C" fn(SQLSMALLINT, SQLHANDLE) -> SQLRETURN,
+        pub set_env_attr: unsafe extern "C" fn(SQLHANDLE, SQLINTEGER, *mut c_void, SQLINTEGER) -> SQLRETURN,
+        pub driver_connect_w: unsafe extern "C" fn(SQLHANDLE, *mut c_void, *const u16, SQLSMALLINT, *mut u16, SQLSMALLINT, *mut SQLSMALLINT, SQLUSMALLINT) -> SQLRETURN,
+        pub disconnect: unsafe extern "C" fn(SQLHANDLE) -> SQLRETURN,
+        pub exec_direct_w: unsafe extern "C" fn(SQLHANDLE, *const u16, SQLINTEGER) -> SQLRETURN,
+        pub bind_parameter: unsafe extern "C" fn(SQLHANDLE, SQLUSMALLINT, SQLSMALLINT, SQLSMALLINT, SQLSMALLINT, SQLULEN, SQLSMALLINT, *mut c_void, SQLLEN, *mut SQLLEN) -> SQLRETURN,
+        pub num_result_cols: unsafe extern "C" fn(SQLHANDLE, *mut SQLSMALLINT) -> SQLRETURN,
+        pub describe_col_w: unsafe extern "C" fn(SQLHANDLE, SQLUSMALLINT, *mut u16, SQLSMALLINT, *mut SQLSMALLINT, *mut SQLSMALLINT, *mut SQLULEN, *mut SQLSMALLINT, *mut SQLSMALLINT) -> SQLRETURN,
+        pub fetch: unsafe extern "C" fn(SQLHANDLE) -> SQLRETURN,
+        pub get_data: unsafe extern "C" fn(SQLHANDLE, SQLUSMALLINT, SQLSMALLINT, *mut c_void, SQLLEN, *mut SQLLEN) -> SQLRETURN,
+        pub more_results: unsafe extern "C" fn(SQLHANDLE) -> SQLRETURN,
+        pub set_connect_attr_w: unsafe extern "C" fn(SQLHANDLE, SQLINTEGER, *mut c_void, SQLINTEGER) -> SQLRETURN,
+        pub get_connect_attr_w: unsafe extern "C" fn(SQLHANDLE, SQLINTEGER, *mut c_void, SQLINTEGER, *mut SQLINTEGER) -> SQLRETURN,
+        pub set_stmt_attr_w: unsafe extern "C" fn(SQLHANDLE, SQLINTEGER, *mut c_void, SQLINTEGER) -> SQLRETURN,
+        pub end_tran: unsafe extern "C" fn(SQLSMALLINT, SQLHANDLE, SQLSMALLINT) -> SQLRETURN,
+        pub row_count: unsafe extern "C" fn(SQLHANDLE, *mut SQLLEN) -> SQLRETURN,
+        pub get_diag_rec_w: unsafe extern "C" fn(SQLSMALLINT, SQLHANDLE, SQLSMALLINT, *mut u16, *mut SQLINTEGER, *mut u16, SQLSMALLINT, *mut SQLSMALLINT) -> SQLRETURN,
+    }
+
+    pub fn api() -> Result<&'static Api, String> {
+        static API: OnceLock<Result<Api, String>> = OnceLock::new();
+        API.get_or_init(|| unsafe {
+            let mut h = std::ptr::null_mut();
+            for lib in [b"libodbc.so.2\0".as_slice(), b"libodbc.so\0".as_slice(), b"libodbc.dylib\0".as_slice()] {
+                h = dlopen(lib.as_ptr() as *const c_char, RTLD_NOW);
+                if !h.is_null() { break; }
+            }
+            if h.is_null() {
+                return Err("unixODBC (libodbc.so.2) not found; install unixodbc and msodbcsql18".into());
+            }
+            macro_rules! sym {
+                ($name:literal) => {{
+                    let p = dlsym(h, concat!($name, "\0").as_ptr() as *const c_char);
+                    if p.is_null() { return Err(format!("Missing symbol {} in libodbc", $name)); }
+                    std::mem::transmute(p)
+                }};
+            }
+            Ok(Api {
+                alloc_handle: sym!("SQLAllocHandle"),
+                free_handle: sym!("SQLFreeHandle"),
+                set_env_attr: sym!("SQLSetEnvAttr"),
+                driver_connect_w: sym!("SQLDriverConnectW"),
+                disconnect: sym!("SQLDisconnect"),
+                exec_direct_w: sym!("SQLExecDirectW"),
+                bind_parameter: sym!("SQLBindParameter"),
+                num_result_cols: sym!("SQLNumResultCols"),
+                describe_col_w: sym!("SQLDescribeColW"),
+                fetch: sym!("SQLFetch"),
+                get_data: sym!("SQLGetData"),
+                more_results: sym!("SQLMoreResults"),
+                set_connect_attr_w: sym!("SQLSetConnectAttrW"),
+                get_connect_attr_w: sym!("SQLGetConnectAttrW"),
+                set_stmt_attr_w: sym!("SQLSetStmtAttrW"),
+                end_tran: sym!("SQLEndTran"),
+                row_count: sym!("SQLRowCount"),
+                get_diag_rec_w: sym!("SQLGetDiagRecW"),
+            })
+        })
+        .as_ref()
+        .map_err(|e| e.clone())
+    }
+
+    pub unsafe fn SQLAllocHandle(a: SQLSMALLINT, b: SQLHANDLE, c: *mut SQLHANDLE) -> SQLRETURN { api().map(|f| (f.alloc_handle)(a, b, c)).unwrap_or(-1) }
+    pub unsafe fn SQLFreeHandle(a: SQLSMALLINT, b: SQLHANDLE) -> SQLRETURN { api().map(|f| (f.free_handle)(a, b)).unwrap_or(-1) }
+    pub unsafe fn SQLSetEnvAttr(a: SQLHANDLE, b: SQLINTEGER, c: *mut c_void, d: SQLINTEGER) -> SQLRETURN { api().map(|f| (f.set_env_attr)(a, b, c, d)).unwrap_or(-1) }
+    pub unsafe fn SQLDriverConnectW(a: SQLHANDLE, b: *mut c_void, c: *const u16, d: SQLSMALLINT, e: *mut u16, f: SQLSMALLINT, g: *mut SQLSMALLINT, h: SQLUSMALLINT) -> SQLRETURN { api().map(|x| (x.driver_connect_w)(a, b, c, d, e, f, g, h)).unwrap_or(-1) }
+    pub unsafe fn SQLDisconnect(a: SQLHANDLE) -> SQLRETURN { api().map(|f| (f.disconnect)(a)).unwrap_or(-1) }
+    pub unsafe fn SQLExecDirectW(a: SQLHANDLE, b: *const u16, c: SQLINTEGER) -> SQLRETURN { api().map(|f| (f.exec_direct_w)(a, b, c)).unwrap_or(-1) }
+    pub unsafe fn SQLBindParameter(a: SQLHANDLE, b: SQLUSMALLINT, c: SQLSMALLINT, d: SQLSMALLINT, e: SQLSMALLINT, f: SQLULEN, g: SQLSMALLINT, h: *mut c_void, i: SQLLEN, j: *mut SQLLEN) -> SQLRETURN { api().map(|x| (x.bind_parameter)(a, b, c, d, e, f, g, h, i, j)).unwrap_or(-1) }
+    pub unsafe fn SQLNumResultCols(a: SQLHANDLE, b: *mut SQLSMALLINT) -> SQLRETURN { api().map(|f| (f.num_result_cols)(a, b)).unwrap_or(-1) }
+    pub unsafe fn SQLDescribeColW(a: SQLHANDLE, b: SQLUSMALLINT, c: *mut u16, d: SQLSMALLINT, e: *mut SQLSMALLINT, f: *mut SQLSMALLINT, g: *mut SQLULEN, h: *mut SQLSMALLINT, i: *mut SQLSMALLINT) -> SQLRETURN { api().map(|x| (x.describe_col_w)(a, b, c, d, e, f, g, h, i)).unwrap_or(-1) }
+    pub unsafe fn SQLFetch(a: SQLHANDLE) -> SQLRETURN { api().map(|f| (f.fetch)(a)).unwrap_or(-1) }
+    pub unsafe fn SQLGetData(a: SQLHANDLE, b: SQLUSMALLINT, c: SQLSMALLINT, d: *mut c_void, e: SQLLEN, f: *mut SQLLEN) -> SQLRETURN { api().map(|x| (x.get_data)(a, b, c, d, e, f)).unwrap_or(-1) }
+    pub unsafe fn SQLMoreResults(a: SQLHANDLE) -> SQLRETURN { api().map(|f| (f.more_results)(a)).unwrap_or(-1) }
+    pub unsafe fn SQLSetConnectAttrW(a: SQLHANDLE, b: SQLINTEGER, c: *mut c_void, d: SQLINTEGER) -> SQLRETURN { api().map(|f| (f.set_connect_attr_w)(a, b, c, d)).unwrap_or(-1) }
+    pub unsafe fn SQLGetConnectAttrW(a: SQLHANDLE, b: SQLINTEGER, c: *mut c_void, d: SQLINTEGER, e: *mut SQLINTEGER) -> SQLRETURN { api().map(|f| (f.get_connect_attr_w)(a, b, c, d, e)).unwrap_or(-1) }
+    pub unsafe fn SQLSetStmtAttrW(a: SQLHANDLE, b: SQLINTEGER, c: *mut c_void, d: SQLINTEGER) -> SQLRETURN { api().map(|f| (f.set_stmt_attr_w)(a, b, c, d)).unwrap_or(-1) }
+    pub unsafe fn SQLEndTran(a: SQLSMALLINT, b: SQLHANDLE, c: SQLSMALLINT) -> SQLRETURN { api().map(|f| (f.end_tran)(a, b, c)).unwrap_or(-1) }
+    pub unsafe fn SQLRowCount(a: SQLHANDLE, b: *mut SQLLEN) -> SQLRETURN { api().map(|f| (f.row_count)(a, b)).unwrap_or(-1) }
+    pub unsafe fn SQLGetDiagRecW(a: SQLSMALLINT, b: SQLHANDLE, c: SQLSMALLINT, d: *mut u16, e: *mut SQLINTEGER, f: *mut u16, g: SQLSMALLINT, h: *mut SQLSMALLINT) -> SQLRETURN { api().map(|x| (x.get_diag_rec_w)(a, b, c, d, e, f, g, h)).unwrap_or(-1) }
+}
+#[cfg(unix)]
+use unix_odbc::*;
+
 #[cfg(windows)]
 #[link(name = "odbc32")]
 extern "system" {
@@ -139,7 +238,7 @@ fn to_wide(s: &str) -> Vec<u16> {
 }
 
 /// The errors of a statement or a connection. SqlException.Message joins the texts, Number is the first one's.
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 fn odbc_error(handle_type: SQLSMALLINT, handle: SQLHANDLE) -> String {
     let (mut texts, mut number, mut lost) = (Vec::new(), 0, false);
     for rec in 1..=20 {
@@ -194,7 +293,7 @@ unsafe impl Sync for OdbcConn {}
 
 impl Drop for OdbcConn {
     fn drop(&mut self) {
-        #[cfg(windows)]
+        #[cfg(any(windows, unix))]
         unsafe {
             if self.in_tx { SQLEndTran(SQL_HANDLE_DBC, self.dbc, 1); }
             SQLDisconnect(self.dbc);
@@ -208,7 +307,7 @@ static POOL: Mutex<Vec<(OdbcConn, std::time::Instant)>> = Mutex::new(Vec::new())
 const POOL_SIZE: usize = 20;
 const IDLE: std::time::Duration = std::time::Duration::from_secs(240);
 
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 impl OdbcConn {
     fn attr(&self, name: SQLINTEGER, v: usize) -> Result<(), String> {
         if is_ok(unsafe { SQLSetConnectAttrW(self.dbc, name, v as *mut c_void, 0) }) { Ok(()) } else { Err(odbc_error(SQL_HANDLE_DBC, self.dbc)) }
@@ -247,7 +346,7 @@ impl OdbcConn {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, unix)))]
 impl OdbcConn {
     fn begin(&mut self, _level: i64) -> Result<(), String> { Ok(()) }
     fn end(&mut self, _commit: bool) -> Result<(), String> { Ok(()) }
@@ -296,6 +395,7 @@ fn dotnet_to_odbc_conn_str(cs: &str) -> String {
     let mut trusted = false;
     let mut uid = String::new();
     let mut pwd = String::new();
+    let mut trust_cert = false;
     for part in cs.split(';') {
         let Some((k, v)) = part.split_once('=') else { continue };
         let k = k.trim().to_ascii_lowercase();
@@ -307,12 +407,27 @@ fn dotnet_to_odbc_conn_str(cs: &str) -> String {
             "integrated security" | "trusted_connection" => {
                 trusted = v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("sspi") || v.eq_ignore_ascii_case("yes");
             }
+            "trustservercertificate" => {
+                trust_cert = v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("yes");
+            }
             "user id" | "uid" => uid = v.to_string(),
             "password" | "pwd" => pwd = v.to_string(),
             _ => {}
         }
     }
-    let mut out = String::from("Driver={ODBC Driver 17 for SQL Server};");
+    let driver = std::env::var("RUST_ASPNET_ODBC_DRIVER").unwrap_or_else(|_| {
+        if cfg!(windows) {
+            "ODBC Driver 17 for SQL Server".to_string()
+        } else {
+            let ini = std::fs::read_to_string("/etc/odbcinst.ini").unwrap_or_default();
+            if ini.contains("ODBC Driver 18 for SQL Server") {
+                "ODBC Driver 18 for SQL Server".to_string()
+            } else {
+                "ODBC Driver 17 for SQL Server".to_string()
+            }
+        }
+    });
+    let mut out = format!("Driver={{{}}};", driver);
     if !server.is_empty() {
         out.push_str(&format!("Server={};", server));
     }
@@ -327,11 +442,16 @@ fn dotnet_to_odbc_conn_str(cs: &str) -> String {
     } else {
         out.push_str(&format!("Uid={};Pwd={};", uid, pwd));
     }
+    if trust_cert || driver.contains("Driver 18") {
+        out.push_str("TrustServerCertificate=Yes;");
+    }
     out
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 fn open_odbc(dotnet_cs: &str, reuse: bool) -> Result<OdbcConn, String> {
+    #[cfg(unix)]
+    unix_odbc::api()?;
     if reuse {
         let mut pool = POOL.lock().unwrap();
         while let Some(i) = pool.iter().rposition(|c| c.0.key == dotnet_cs) {
@@ -362,9 +482,9 @@ fn open_odbc(dotnet_cs: &str, reuse: bool) -> Result<OdbcConn, String> {
     }
     Ok(OdbcConn { dbc, key: dotnet_cs.to_string(), in_tx: false, isolation: 2, pooled: false })
 }
-#[cfg(not(windows))]
+#[cfg(not(any(windows, unix)))]
 fn open_odbc(_dotnet_cs: &str, _reuse: bool) -> Result<OdbcConn, String> {
-    Err("System.Data.SqlClient ODBC shim is currently Windows-only".into())
+    Err("System.Data.SqlClient ODBC shim is not supported on this platform".into())
 }
 
 fn param_name_norm(s: &str) -> String {
@@ -492,7 +612,7 @@ fn bind_value(p: &Param, back: Option<usize>) -> Bound {
 
 struct Outcome { sets: Vec<ResultSet>, affected: i32, back: Vec<(usize, Value)> }
 
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 fn execute_odbc(dbc: SQLHANDLE, sql: &str, cmd_type: i32, timeout: i32, params: &[Param]) -> Result<Outcome, String> {
     let text = |s: String| Param { name: String::new(), value: Value::str(s), direction: 1, sql_type: SQL_WVARCHAR, size: 0 };
     let mut bound: Vec<Bound> = Vec::new();
@@ -586,9 +706,9 @@ fn execute_odbc(dbc: SQLHANDLE, sql: &str, cmd_type: i32, timeout: i32, params: 
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, unix)))]
 fn execute_odbc(_dbc: SQLHANDLE, _sql: &str, _cmd_type: i32, _timeout: i32, _params: &[Param]) -> Result<Outcome, String> {
-    Err("System.Data.SqlClient ODBC shim is currently Windows-only".into())
+    Err("System.Data.SqlClient ODBC shim is not supported on this platform".into())
 }
 
 fn from_text(text: String, sql_ty: SQLSMALLINT) -> Value {
@@ -631,7 +751,7 @@ fn clr_type(sql_ty: SQLSMALLINT) -> &'static str {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 unsafe fn read_odbc_col(stmt: SQLHANDLE, col: SQLUSMALLINT, sql_ty: i16, buf: &mut [u16]) -> Value {
     let mut ind: SQLLEN = 0;
     match sql_ty {

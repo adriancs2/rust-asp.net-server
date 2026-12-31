@@ -41,8 +41,47 @@ fn serve_static(ctx: &mut HttpContext, root: &Path) -> bool {
     // Browsers keep these files as long as web.config allows.
     let old = std::mem::replace(&mut ctx.response.cache_control, CLIENT_CACHE.get().cloned().flatten());
     let sent = static_files::try_serve(ctx, root);
+    #[cfg(not(windows))]
+    let sent = sent || try_serve_ci(ctx, root);
     if !sent { ctx.response.cache_control = old; }
     sent
+}
+
+#[cfg(not(windows))]
+fn try_serve_ci(ctx: &mut HttpContext, root: &Path) -> bool {
+    let raw = rusthttp::utility::url_decode(&ctx.request.path());
+    if is_private(&raw) { return false; }
+    let rel = raw.trim_start_matches('/');
+    if rel.is_empty() { return false; }
+    let candidate = root.join(rel);
+    let resolved = std::path::PathBuf::from(crate::netfx::host_path(&candidate.to_string_lossy()));
+    if !resolved.is_file() { return false; }
+    let Ok(canon_root) = root.canonicalize() else { return false };
+    let Ok(canon_file) = resolved.canonicalize() else { return false };
+    if !canon_file.starts_with(&canon_root) { return false; }
+    let ext = canon_file.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let mime = match ext.as_str() {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "js" | "mjs" => "application/javascript; charset=utf-8",
+        "json" | "map" => "application/json; charset=utf-8",
+        "xml" => "application/xml; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "ico" => "image/x-icon",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "eot" => "application/vnd.ms-fontobject",
+        "txt" => "text/plain; charset=utf-8",
+        "pdf" => "application/pdf",
+        _ => "application/octet-stream",
+    };
+    ctx.response.content_type = mime.into();
+    ctx.response.transmit_file(&canon_file).is_ok()
 }
 
 /// Cache-Control of static files, from system.webServer/staticContent/clientCache.

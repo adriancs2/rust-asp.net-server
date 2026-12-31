@@ -85,7 +85,7 @@ Instead of trying to load Microsoft's `mscorlib.dll` or Windows-only native inte
 |---|---|
 | `System.Web` (`HttpContext`, `Request`, `Response`, `IHttpModule`, Cookies, Static Files) | `rusthttp` |
 | `Newtonsoft.Json` (`JsonConvert`, `JObject`, `JToken`) | `serde_json` |
-| `System.Data.SqlClient` (`SqlConnection`, `SqlCommand`, `SqlDataReader`, Stored Procs) | Windows `odbc32.dll` (SQL Server / LocalDB) |
+| `System.Data.SqlClient` (`SqlConnection`, `SqlCommand`, `SqlDataReader`, Stored Procs) | Windows `odbc32.dll` & Linux `unixODBC` (`libodbc.so.2` + `msodbcsql18`) |
 | `System.Data.SQLite` (`SQLiteConnection`, `SQLiteCommand`, `SQLiteDataReader`, `DataTable`) | `rusqlite` (bundled SQLite) |
 | `System.Text.RegularExpressions` (`Regex`, `MatchEvaluator`) | `regex` |
 | `System.Security.Cryptography` (`SHA256`, `AES`, `DES`, `Rfc2898DeriveBytes`, `RandomNumberGenerator`) | `sha2`, `sha1`, `aes`, `pbkdf2`, `hmac`, `rand` |
@@ -120,15 +120,15 @@ HTTP Traffic (Port 8080)                  Web Admin UI (Port 9090)
 |---|---|---|
 | **v1** | 23 Dec 2026 | Initial release: ECMA-335 CIL interpreter + x86-64 JIT, Pageless ASP.NET Web Forms (Hearth CMS & Hearth File Manager), basic `.aspx` proof of concept, and multi-site server manager ([initial commit](https://github.com/adriancs2/rust-asp.net-server/commit/21219f3)). |
 | **v2** | 25 Dec 2026 | Full Classic ASP.NET Web Forms control set (31-page sample, 229/229 browser steps matching real ASP.NET) and dynamic on-demand loading of C# dependency DLLs from `bin/` ([Progress Report v2](docs/Progress-Report-v2-2026-12-25.md)). |
-| **v3** | 30 Dec 2026 | Real-world **DotNetNuke (DNN 10.4.1)** CMS running against SQL Server LocalDB (public pages, login/logoff, PersonaBar, 48/48 admin writes, HTML editing, file management) plus 4.3x VM speedup and 59% memory reduction down to 304 MB ([Progress Report v3](docs/Progress-Report-v3-2026-12-30.md)). |
+| **v3** | 30 Dec 2026 | Real-world **DotNetNuke (DNN 10.4.1)** CMS running cross-platform on **Windows & Ubuntu Linux** (without .NET Framework, Windows, or IIS) against SQL Server, with login/logoff, PersonaBar, 48/48 admin writes, HTML editing, file management, 4.3x VM speedup, and 59% memory reduction down to ~304 MB ([Progress Report v3](docs/Progress-Report-v3-2026-12-30.md)). |
 
-### v3 (30 December 2026): DotNetNuke (DNN 10.4.1), SQL Server & VM Optimization
+### v3 (30 December 2026): Cross-Platform DotNetNuke (DNN 10.4.1), SQL Server & VM Optimization
 
-The server now runs **DotNetNuke (DNN Platform 10.4.1)** directly from its compiled `.NET Framework 4.8` DLLs against SQL Server LocalDB with zero .NET runtime:
+The server now runs **DotNetNuke (DNN Platform 10.4.1)** directly from its compiled `.NET Framework 4.8` DLLs on both **Windows and Ubuntu Linux** (with or without Windows, with or without IIS, and with zero .NET runtime or Mono):
 
-- Public pages, FormsAuthentication login/logoff, PersonaBar admin panels, **48/48** admin write operations, **17/17** File Management checks, and persistent `DNN_HTML` editing all pass with 0 unhandled 500s.
-- Added a native Windows ODBC `System.Data.SqlClient` shim, `IHttpModule` pipeline, `System.Linq.Expressions` interpreter, `System.Drawing`, XML DOM/`XmlSerializer`, and 30+ expanded BCL/Web Forms modules.
-- Rebuilt the interpreter around pre-decoded IL (`exec.rs`), call-site caches (`sites.rs`), fast-paths (`quick.rs`), 24-byte `Value`, and a background cycle collector (`shared.rs`), cutting warm signed-in DNN pages from ~850 ms to ~200 ms (**4.3x faster**) and working set memory from 737 MB to **304 MB** (**-59%**).
+- Public pages, FormsAuthentication login/logoff, PersonaBar admin panels, Activity Feed / Friends / Messages, **48/48** admin write operations, **17/17** File Management checks, and persistent `DNN_HTML` editing all pass with 0 unhandled 500s.
+- Added a cross-platform ODBC `System.Data.SqlClient` shim (Windows `odbc32.dll` + Linux dynamic `libodbc.so.2` / `ODBC Driver 18 for SQL Server`), Linux path normalization and case-insensitive file/static resolution, `IHttpModule` pipeline, `System.Linq.Expressions` interpreter, `System.Drawing`, XML DOM/`XmlSerializer`, and 30+ expanded BCL/Web Forms modules.
+- Rebuilt the interpreter around pre-decoded IL (`exec.rs`), call-site caches (`sites.rs`), fast-paths (`quick.rs`), 24-byte `Value`, and a background cycle collector (`shared.rs`), cutting warm signed-in DNN pages from ~850 ms to ~200 ms (**4.3x faster**) and working set memory from 737 MB to **304 MB** (**-59%**, ~318 MB RSS on Ubuntu Linux).
 
 Full details: [Progress Report v3](docs/Progress-Report-v3-2026-12-30.md)
 

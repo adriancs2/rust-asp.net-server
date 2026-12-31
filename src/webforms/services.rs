@@ -17,6 +17,11 @@ pub fn map(vm: &Vm, vpath: &str) -> PathBuf {
     for s in rel.split(['/', '\\']).filter(|s| !s.is_empty() && *s != "." && *s != "..") {
         p.push(s);
     }
+    #[cfg(not(windows))]
+    {
+        return PathBuf::from(crate::netfx::host_path(&p.to_string_lossy()));
+    }
+    #[cfg(windows)]
     p
 }
 
@@ -87,7 +92,8 @@ pub fn client_url(vm: &Vm, url: &str) -> String {
 
 pub fn config(vm: &mut Vm) -> Arc<Xml> {
     if vm.web.config.is_none() {
-        let t = std::fs::read_to_string(vm.app_root.join("Web.config")).unwrap_or_default();
+        let cfg_path = crate::netfx::host_path(&vm.app_root.join("Web.config").to_string_lossy());
+        let t = std::fs::read_to_string(cfg_path).unwrap_or_default();
         vm.web.config = Some(xml::parse(&t).unwrap_or_else(|_| Arc::new(Xml { name: "configuration".into(), ..Default::default() })));
     }
     vm.web.config.clone().unwrap()
@@ -650,7 +656,7 @@ pub fn dispatch(vm: &mut Vm, class: &str, name: &str, a: &[Value]) -> Option<R<V
             "get_FileName" | "get_ContentType" | "get_ContentLength" => Some(Ok(a[0].get(&name[4..]))),
             "SaveAs" => {
                 let b: Vec<u8> = a[0].f("$bytes").items().iter().map(|v| v.as_i32() as u8).collect();
-                Some(std::fs::write(s(1), b).map(|_| Value::Null).map_err(|e| format!("{}System.IO.IOException|{}", crate::vm::EX, e)))
+                Some(std::fs::write(crate::netfx::host_path(&s(1)), b).map(|_| Value::Null).map_err(|e| format!("{}System.IO.IOException|{}", crate::vm::EX, e)))
             }
             _ => None,
         },

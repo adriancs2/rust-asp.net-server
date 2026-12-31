@@ -181,7 +181,7 @@ fn hold(path: &str) -> std::io::Result<std::fs::File> {
 
 #[cfg(not(windows))]
 fn hold(path: &str) -> std::io::Result<std::fs::File> {
-    let f = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
+    let f = std::fs::OpenOptions::new().read(true).write(true).open(crate::netfx::host_path(path))?;
     f.try_lock().map_err(|_| std::io::Error::from(std::io::ErrorKind::WouldBlock))?;
     Ok(f)
 }

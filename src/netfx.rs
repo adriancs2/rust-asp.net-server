@@ -693,6 +693,61 @@ fn decoder(vm: &mut Vm, name: &str, args: &[Value]) -> Option<Ret> {
 
 // ---- Files ----
 
+/// Normalizes Windows backslashes to forward slashes on Unix; no-op on Windows.
+#[cfg(windows)]
+pub fn norm_path(p: &str) -> String { p.to_string() }
+
+#[cfg(not(windows))]
+pub fn norm_path(p: &str) -> String { p.replace('\\', "/") }
+
+/// Resolves a .NET path to an actual host filesystem path.
+/// On Windows, returns the path unchanged.
+/// On Unix, normalizes `\` -> `/` and falls back to case-insensitive component matching
+/// so Windows-authored ASP.NET apps (like DNN) work seamlessly on case-sensitive filesystems.
+#[cfg(windows)]
+pub fn host_path(p: &str) -> String { p.to_string() }
+
+#[cfg(not(windows))]
+pub fn host_path(p: &str) -> String {
+    let norm = p.replace('\\', "/");
+    if norm.is_empty() { return norm; }
+    let target = Path::new(&norm);
+    if target.exists() { return norm; }
+    // Find the deepest existing ancestor directory and walk forward case-insensitively.
+    let mut existing = target;
+    let mut tail: Vec<&std::ffi::OsStr> = Vec::new();
+    while !existing.exists() {
+        let Some(name) = existing.file_name() else { return norm; };
+        tail.push(name);
+        let Some(parent) = existing.parent() else { return norm; };
+        if parent.as_os_str().is_empty() {
+            existing = Path::new(".");
+            break;
+        }
+        existing = parent;
+    }
+    let mut cur = existing.to_path_buf();
+    for seg in tail.into_iter().rev() {
+        let want = seg.to_string_lossy();
+        let exact = cur.join(seg);
+        if exact.exists() {
+            cur = exact;
+            continue;
+        }
+        let mut matched = None;
+        if let Ok(rd) = fs::read_dir(&cur) {
+            for e in rd.flatten() {
+                if e.file_name().to_string_lossy().eq_ignore_ascii_case(&want) {
+                    matched = Some(e.path());
+                    break;
+                }
+            }
+        }
+        cur = matched.unwrap_or(exact);
+    }
+    cur.to_string_lossy().into_owned()
+}
+
 fn io_error(e: std::io::Error, p: &str) -> Option<Ret> {
     match e.kind() {
         std::io::ErrorKind::NotFound if !Path::new(p).parent().map(|d| d.is_dir()).unwrap_or(true) => fail("System.IO.DirectoryNotFoundException", format!("Could not find a part of the path '{}'.", p)),
@@ -718,6 +773,8 @@ fn new_file_stream(p: &str, data: Vec<u8>, pos: usize, write: bool) -> Value {
 
 /// FileMode: CreateNew 1, Create 2, Open 3, OpenOrCreate 4, Truncate 5, Append 6. FileAccess: Read 1, Write 2.
 fn open_file(p: &str, mode: i32, access: Option<i32>) -> Option<Ret> {
+    let hp = host_path(p);
+    let p = hp.as_str();
     let exists = Path::new(p).is_file();
     if mode == 1 && exists { return fail("System.IO.IOException", format!("The file '{}' already exists.", p)); }
     if matches!(mode, 3 | 5) && !exists { return io_error(std::io::ErrorKind::NotFound.into(), p); }
@@ -732,7 +789,7 @@ fn open_file(p: &str, mode: i32, access: Option<i32>) -> Option<Ret> {
 
 fn file(vm: &mut Vm, name: &str, args: &[Value]) -> Option<Ret> {
     let s = |i: usize| args.get(i).map(|v| v.to_display_string()).unwrap_or_default();
-    let p = s(0);
+    let p = host_path(&s(0));
     let strip = |b: Vec<u8>| { let b = if b.starts_with(&[0xEF, 0xBB, 0xBF]) { b[3..].to_vec() } else { b }; String::from_utf8_lossy(&b).into_owned() };
     match name {
         "ReadAllText" => text(strip(io!(fs::read(&p), &p))),
@@ -742,7 +799,7 @@ fn file(vm: &mut Vm, name: &str, args: &[Value]) -> Option<Ret> {
         "WriteAllBytes" => { io!(fs::write(&p, bytes_of(&args[1])), &p); VOID }
         "WriteAllLines" => { let l = tri!(vm.iterate(&args[1])); io!(fs::write(&p, l.iter().map(|x| x.to_display_string() + "\r\n").collect::<String>()), &p); VOID }
         "AppendAllText" => { use std::io::Write; let mut f = io!(fs::OpenOptions::new().create(true).append(true).open(&p), &p); io!(f.write_all(s(1).as_bytes()), &p); VOID }
-        "Copy" => { let d = s(1); if Path::new(&d).exists() && !args.get(2).map(|v| v.as_bool()).unwrap_or(false) { return fail("System.IO.IOException", format!("The file '{}' already exists.", d)); } io!(fs::copy(&p, &d), &p); VOID }
+        "Copy" => { let d = host_path(&s(1)); if Path::new(&d).exists() && !args.get(2).map(|v| v.as_bool()).unwrap_or(false) { return fail("System.IO.IOException", format!("The file '{}' already exists.", d)); } io!(fs::copy(&p, &d), &p); VOID }
         "Open" => open_file(&p, args[1].as_i32(), args.get(2).map(|v| v.as_i32())),
         "OpenRead" => open_file(&p, 3, Some(1)),
         "OpenWrite" => open_file(&p, 4, Some(2)),
@@ -787,17 +844,17 @@ fn list(dir: &str, pattern: &str, deep: bool, files: bool, dirs: bool, out: &mut
 
 fn directory(name: &str, args: &[Value]) -> Option<Ret> {
     let s = |i: usize| args.get(i).map(|v| v.to_display_string()).unwrap_or_default();
-    let p = s(0);
+    let p = host_path(&s(0));
     match name {
         "GetFiles" | "GetDirectories" | "EnumerateFiles" | "EnumerateDirectories" | "GetFileSystemEntries" | "EnumerateFileSystemEntries" => {
             let (f, d) = (name.contains("File"), !name.ends_with("Files"));
             let mut out = Vec::new();
-            io!(list(&p, &if args.len() > 1 { s(1) } else { "*".into() }, args.get(2).map(|v| v.as_i32() == 1).unwrap_or(false), f, d, &mut out), &format!("{}\\*", p));
+            io!(list(&p, &if args.len() > 1 { s(1) } else { "*".into() }, args.get(2).map(|v| v.as_i32() == 1).unwrap_or(false), f, d, &mut out), &format!("{}{}*", p, std::path::MAIN_SEPARATOR));
             some(Value::array("System.String", out.into_iter().map(Value::str).collect()))
         }
         "CreateDirectory" => { io!(fs::create_dir_all(&p), &p); some(Value::obj(ObjData::FileInfo { path: p, is_dir: true })) }
         "Delete" => { io!(if args.get(1).map(|v| v.as_bool()).unwrap_or(false) { fs::remove_dir_all(&p) } else { fs::remove_dir(&p) }, &p); VOID }
-        "Move" => { io!(fs::rename(&p, s(1)), &p); VOID }
+        "Move" => { io!(fs::rename(&p, host_path(&s(1))), &p); VOID }
         "GetParent" => some(Path::new(&p).parent().map(|d| Value::obj(ObjData::FileInfo { path: d.to_string_lossy().into_owned(), is_dir: true })).unwrap_or(Value::Null)),
         "GetLastWriteTimeUtc" => some(Value::date_k(fs::metadata(&p).and_then(|m| m.modified()).map(system_time_to_ticks).unwrap_or(504_911_232_000_000_000), 1)),
         "GetLastWriteTime" => some(Value::date_k(crate::datetime::to_local(fs::metadata(&p).and_then(|m| m.modified()).map(system_time_to_ticks).unwrap_or(504_911_232_000_000_000)), 2)),
@@ -811,10 +868,21 @@ fn path(name: &str, args: &[Value]) -> Option<Ret> {
     match name {
         "Combine" if args.len() == 1 && args[0].is_managed() || args.len() == 1 && !args[0].is_str() => {
             let mut p = std::path::PathBuf::new();
-            for x in args[0].items() { p.push(x.to_display_string()); }
-            text(p.to_string_lossy())
+            #[cfg(not(windows))]
+            let mut win_sep = false;
+            for x in args[0].items() {
+                let raw = x.to_display_string();
+                #[cfg(not(windows))]
+                if raw.starts_with('\\') || (raw.contains('\\') && !raw.contains('/')) { win_sep = true; }
+                let t = norm_path(&raw);
+                if !t.is_empty() { p.push(t); }
+            }
+            let out = p.to_string_lossy().into_owned();
+            #[cfg(not(windows))]
+            let out = if win_sep { out.replace('/', "\\") } else { out };
+            text(out)
         }
-        "HasExtension" => yes(Path::new(&s(0)).extension().is_some()),
+        "HasExtension" => yes(Path::new(&norm_path(&s(0))).extension().is_some()),
         "GetRandomFileName" => { let n: String = (0..11).map(|_| char::from(b"abcdefghijklmnopqrstuvwxyz012345"[(rand::random::<u8>() % 32) as usize])).collect(); text(format!("{}.{}", &n[..8], &n[8..])) }
         "ChangeExtension" => {
             if args[0].is_null() { return some(Value::Null); }
@@ -828,7 +896,7 @@ fn path(name: &str, args: &[Value]) -> Option<Ret> {
 }
 
 fn file_info(vm: &mut Vm, name: &str, args: &[Value]) -> Option<Ret> {
-    let (p, dir) = match args.first()? { Value::Obj(o) => match &*o.lock().unwrap() { ObjData::FileInfo { path, is_dir } => (path.clone(), *is_dir), _ => return None }, _ => return None };
+    let (p, dir) = match args.first()? { Value::Obj(o) => match &*o.lock().unwrap() { ObjData::FileInfo { path, is_dir } => (host_path(path), *is_dir), _ => return None }, _ => return None };
     let info = |p: String, d: bool| Value::obj(ObjData::FileInfo { path: p, is_dir: d });
     let path = Value::str(p.clone());
     match name {
@@ -888,7 +956,7 @@ fn stream(vm: &mut Vm, class: &str, name: &str, args: &[Value]) -> Option<Ret> {
         "Flush" | "Close" | "Dispose" | "FlushAsync" => {
             if name != "Flush" { tri!(crate::crypto::flush(vm, this)); }
             if this.f("$write").as_bool() {
-                let p = this.f("$path").to_display_string();
+                let p = host_path(&this.f("$path").to_display_string());
                 // The lock of this stream keeps every other handle out, so only its own handle can write.
                 let locked = this.f("$lock").as_native::<fs::File>();
                 if this.f("$append").is_null() {
@@ -1113,12 +1181,20 @@ fn response(vm: &mut Vm, name: &str, args: &[Value]) -> Option<Ret> {
         "get_StatusCode" => int(ambient::with(|c| c.response.status_code as i32)),
         "get_Status" => text(ambient::with(|c| c.response.status_code.to_string())),
         "get_Cookies" => some(Value::obj(ObjData::HttpCookieCollectionMarker { is_response: true })),
+        "get_Headers" => some(Value::obj(ObjData::NameValueMarker(crate::value::NameValueKind::Headers))),
         "get_OutputStream" => some(Value::managed("System.IO.Stream").with_raw("$response", Value::Bool(true))),
         "get_Output" => some(Value::managed("System.IO.TextWriter").with_raw("$response", Value::Bool(true))),
         "AppendCookie" | "SetCookie" => Some(vm.external("System.Web.HttpCookieCollection", "Add", vec![Value::obj(ObjData::HttpCookieCollectionMarker { is_response: true }), args[1].clone()], None)),
         "TransmitFile" | "WriteFile" => {
-            let path = s(1);
-            let path = if path.starts_with(['~', '/']) { crate::webforms::services::map(vm, &path) } else { std::path::PathBuf::from(path) };
+            let raw = s(1);
+            let hp = host_path(&raw);
+            let path = if Path::new(&hp).is_file() {
+                std::path::PathBuf::from(hp)
+            } else if raw.starts_with(['~', '/']) {
+                crate::webforms::services::map(vm, &raw)
+            } else {
+                std::path::PathBuf::from(hp)
+            };
             vm.web.raw_output = true;
             if ambient::with(|c| c.response.transmit_file(&path)).is_err() { return Some(crate::vm::throw("System.IO.FileNotFoundException", format!("Could not find file '{}'.", path.display()))); }
             VOID

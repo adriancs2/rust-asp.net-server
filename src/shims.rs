@@ -713,28 +713,40 @@ pub fn dispatch_external(
         // ---- System.IO ----
         ("System.IO.Path", "Combine") => {
             let mut p = PathBuf::new();
+            #[cfg(not(windows))]
+            let mut win_sep = false;
             for a in &args {
-                let s = a.to_display_string();
+                let raw = a.to_display_string();
+                #[cfg(not(windows))]
+                if raw.starts_with('\\') || (raw.contains('\\') && !raw.contains('/')) { win_sep = true; }
+                let s = crate::netfx::norm_path(&raw);
                 if !s.is_empty() { p.push(s); }
             }
-            Ok(Some(Value::str(p.to_string_lossy().into_owned())))
+            let out = p.to_string_lossy().into_owned();
+            #[cfg(not(windows))]
+            let out = if win_sep { out.replace('/', "\\") } else { out };
+            Ok(Some(Value::str(out)))
         }
         ("System.IO.Path", "GetFullPath") => {
-            let s = args[0].to_display_string();
+            let raw = args[0].to_display_string();
+            let s = crate::netfx::norm_path(&raw);
             let p = Path::new(&s);
             let abs = if p.is_absolute() { p.to_path_buf() } else { std::env::current_dir().unwrap_or_default().join(p) };
-            Ok(Some(Value::str(abs.to_string_lossy().into_owned())))
+            let out = abs.to_string_lossy().into_owned();
+            #[cfg(not(windows))]
+            let out = if raw.starts_with('\\') || (raw.contains('\\') && !raw.contains('/')) { out.replace('/', "\\") } else { out };
+            Ok(Some(Value::str(out)))
         }
         ("System.IO.Path", "GetDirectoryName") => {
-            let s = args[0].to_display_string();
+            let s = crate::netfx::norm_path(&args[0].to_display_string());
             Ok(Some(Value::str(Path::new(&s).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())))
         }
         ("System.IO.Path", "GetFileName") => {
-            let s = args[0].to_display_string();
+            let s = crate::netfx::norm_path(&args[0].to_display_string());
             Ok(Some(Value::str(Path::new(&s).file_name().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())))
         }
         ("System.IO.Path", "GetFileNameWithoutExtension") => {
-            let s = args[0].to_display_string();
+            let s = crate::netfx::norm_path(&args[0].to_display_string());
             Ok(Some(Value::str(Path::new(&s).file_stem().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())))
         }
         ("System.IO.Path", "IsPathRooted") => {
@@ -767,56 +779,57 @@ pub fn dispatch_external(
             Ok(Some(Value::obj(ObjData::Array { elem_type: "System.Char".into(), items: chars.iter().map(|&c| Value::Char(c as u16)).collect() })))
         }
         ("System.IO.File", "Exists") => {
-            let s = args[0].to_display_string();
+            let s = crate::netfx::host_path(&args[0].to_display_string());
             Ok(Some(Value::I4(if Path::new(&s).is_file() { 1 } else { 0 })))
         }
         ("System.IO.File", "GetLastWriteTimeUtc") => {
-            let s = args[0].to_display_string();
+            let s = crate::netfx::host_path(&args[0].to_display_string());
             let ticks = fs::metadata(&s).and_then(|m| m.modified()).map(system_time_to_ticks).unwrap_or(0);
             Ok(Some(Value::date_k(ticks, crate::datetime::UTC)))
         }
         ("System.IO.File", "ReadAllText") => {
-            let s = args[0].to_display_string();
+            let s = crate::netfx::host_path(&args[0].to_display_string());
             let content = fs::read_to_string(&s).map_err(|e| format!("File.ReadAllText({}): {}", s, e))?;
             Ok(Some(Value::str(content)))
         }
         ("System.IO.File", "ReadAllLines") => {
-            let s = args[0].to_display_string();
+            let s = crate::netfx::host_path(&args[0].to_display_string());
             let content = fs::read_to_string(&s).map_err(|e| format!("File.ReadAllLines({}): {}", s, e))?;
             let items: Vec<Value> = content.lines().map(|l| Value::str(l.to_string())).collect();
             Ok(Some(Value::obj(ObjData::Array { elem_type: "System.String".into(), items })))
         }
         ("System.IO.File", "WriteAllText") => {
-            let p = args[0].to_display_string();
+            let p = crate::netfx::host_path(&args[0].to_display_string());
             fs::write(&p, args[1].to_display_string()).map_err(|e| format!("File.WriteAllText({}): {}", p, e))?;
             Ok(None)
         }
         ("System.IO.File", "Replace") => {
-            let src = args[0].to_display_string();
-            let dst = args[1].to_display_string();
+            let src = crate::netfx::host_path(&args[0].to_display_string());
+            let dst = crate::netfx::host_path(&args[1].to_display_string());
             let _ = fs::remove_file(&dst);
             fs::rename(&src, &dst).map_err(|e| format!("File.Replace: {}", e))?;
             Ok(None)
         }
         ("System.IO.File", "Move") => {
-            fs::rename(args[0].to_display_string(), args[1].to_display_string()).map_err(|e| format!("File.Move: {}", e))?;
+            fs::rename(crate::netfx::host_path(&args[0].to_display_string()), crate::netfx::host_path(&args[1].to_display_string())).map_err(|e| format!("File.Move: {}", e))?;
             Ok(None)
         }
         ("System.IO.File", "Delete") => {
-            let _ = fs::remove_file(args[0].to_display_string());
+            let _ = fs::remove_file(crate::netfx::host_path(&args[0].to_display_string()));
             Ok(None)
         }
         ("System.IO.Directory", "Exists") => {
-            Ok(Some(Value::I4(if Path::new(&args[0].to_display_string()).is_dir() { 1 } else { 0 })))
+            let p = crate::netfx::host_path(&args[0].to_display_string());
+            Ok(Some(Value::I4(if Path::new(&p).is_dir() { 1 } else { 0 })))
         }
         ("System.IO.Directory", "CreateDirectory") => {
-            let _ = fs::create_dir_all(args[0].to_display_string());
+            let _ = fs::create_dir_all(crate::netfx::host_path(&args[0].to_display_string()));
             Ok(Some(Value::Null))
         }
         ("System.IO.Directory", "GetFiles") => {
             let pat = args.get(1).map(|v| v.to_display_string().to_ascii_lowercase()).unwrap_or_default();
             let mut items = Vec::new();
-            if let Ok(rd) = fs::read_dir(args[0].to_display_string()) {
+            if let Ok(rd) = fs::read_dir(crate::netfx::host_path(&args[0].to_display_string())) {
                 for e in rd.flatten() {
                     if e.path().is_file() {
                         let fname = e.path().file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
@@ -839,7 +852,7 @@ pub fn dispatch_external(
         }
         ("System.IO.Directory", "GetDirectories") => {
             let mut items = Vec::new();
-            if let Ok(rd) = fs::read_dir(args[0].to_display_string()) {
+            if let Ok(rd) = fs::read_dir(crate::netfx::host_path(&args[0].to_display_string())) {
                 for e in rd.flatten() {
                     if e.path().is_dir() { items.push(Value::str(e.path().to_string_lossy().into_owned())); }
                 }
@@ -1166,16 +1179,16 @@ pub fn dispatch_external(
             Ok(Some(Value::obj(ObjData::Delegate { asm_id: asm_id as u32, method_token, target: Box::new(target), type_args, method_args, declared: Name::default() })))
         }
         ("System.IO.Path", "GetExtension") => {
-            let s = args[0].to_display_string();
+            let s = crate::netfx::norm_path(&args[0].to_display_string());
             let ext = Path::new(&s).extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
             Ok(Some(Value::str(ext)))
         }
         ("System.IO.DirectoryInfo", ".ctor") => {
-            let p = args.get(1).map(|v| v.to_display_string()).unwrap_or_default();
+            let p = crate::netfx::host_path(&args.get(1).map(|v| v.to_display_string()).unwrap_or_default());
             Ok(Some(Value::obj(ObjData::FileInfo { path: p, is_dir: true })))
         }
         ("System.IO.FileInfo", ".ctor") => {
-            let p = args.get(1).map(|v| v.to_display_string()).unwrap_or_default();
+            let p = crate::netfx::host_path(&args.get(1).map(|v| v.to_display_string()).unwrap_or_default());
             Ok(Some(Value::obj(ObjData::FileInfo { path: p, is_dir: false })))
         }
         ("System.IO.FileSystemInfo", "get_Exists")

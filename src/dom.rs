@@ -454,7 +454,8 @@ fn list(class: &str, items: Vec<Value>) -> Value { let l = Value::managed(class)
 fn source(vm: &mut Vm, v: &Value) -> Result<String, String> {
     if v.is_str() {
         let p = v.to_display_string();
-        return match vm.external("System.IO.File", "ReadAllText", vec![Value::str(p.strip_prefix("file:///").unwrap_or(&p))], None)? { Some(t) => Ok(t.to_display_string()), None => Ok(String::new()) };
+        let file = if cfg!(windows) { p.strip_prefix("file:///").unwrap_or(&p) } else { p.strip_prefix("file://").unwrap_or(&p) };
+        return match vm.external("System.IO.File", "ReadAllText", vec![Value::str(file)], None)? { Some(t) => Ok(t.to_display_string()), None => Ok(String::new()) };
     }
     if v.f("$node").is_managed() { return Ok(outer(&v.f("$node"))); }
     if let Some(b) = v.f("$bytes").as_native::<Mutex<Vec<u8>>>() {
