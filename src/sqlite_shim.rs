@@ -76,6 +76,72 @@ pub fn dispatch_sqlite(
             }
             Some(Err("CreateCommand on non-connection".into()))
         }
+        ("System.Data.SQLite.SQLiteConnection", "BeginTransaction")
+        | ("System.Data.Common.DbConnection", "BeginTransaction") => {
+            if let Some(Value::Obj(conn_arc)) = args.first() {
+                let g = conn_arc.lock().unwrap();
+                if let ObjData::SqliteConn { conn: Some(ref c), .. } = *g {
+                    if let Err(e) = c.execute_batch("BEGIN") {
+                        return Some(Err(format!("SQLite BeginTransaction: {}", e)));
+                    }
+                }
+                drop(g);
+                let tx = Value::managed("System.Data.SQLite.SQLiteTransaction")
+                    .with_raw("$conn", Value::Obj(ObjRef::clone(conn_arc)))
+                    .with_raw("$done", Value::Bool(false));
+                return Some(Ok(Some(tx)));
+            }
+            Some(Err("BeginTransaction on non-connection".into()))
+        }
+        ("System.Data.SQLite.SQLiteTransaction", "Commit")
+        | ("System.Data.Common.DbTransaction", "Commit") => {
+            if let Some(tx) = args.first() {
+                if !tx.f("$done").as_bool() {
+                    tx.setf("$done", Value::Bool(true));
+                    if let Value::Obj(conn_arc) = tx.f("$conn") {
+                        let g = conn_arc.lock().unwrap();
+                        if let ObjData::SqliteConn { conn: Some(ref c), .. } = *g {
+                            if let Err(e) = c.execute_batch("COMMIT") {
+                                return Some(Err(format!("SQLite Commit: {}", e)));
+                            }
+                        }
+                    }
+                }
+            }
+            Some(Ok(None))
+        }
+        ("System.Data.SQLite.SQLiteTransaction", "Rollback")
+        | ("System.Data.Common.DbTransaction", "Rollback") => {
+            if let Some(tx) = args.first() {
+                if !tx.f("$done").as_bool() {
+                    tx.setf("$done", Value::Bool(true));
+                    if let Value::Obj(conn_arc) = tx.f("$conn") {
+                        let g = conn_arc.lock().unwrap();
+                        if let ObjData::SqliteConn { conn: Some(ref c), .. } = *g {
+                            let _ = c.execute_batch("ROLLBACK");
+                        }
+                    }
+                }
+            }
+            Some(Ok(None))
+        }
+        ("System.Data.SQLite.SQLiteTransaction", "Dispose")
+        | ("System.Data.Common.DbTransaction", "Dispose") => {
+            if let Some(tx) = args.first() {
+                if !tx.f("$done").as_bool() {
+                    tx.setf("$done", Value::Bool(true));
+                    if let Value::Obj(conn_arc) = tx.f("$conn") {
+                        let g = conn_arc.lock().unwrap();
+                        if let ObjData::SqliteConn { conn: Some(ref c), .. } = *g {
+                            let _ = c.execute_batch("ROLLBACK");
+                        }
+                    }
+                }
+            }
+            Some(Ok(None))
+        }
+        ("System.Data.SQLite.SQLiteCommand", "set_Transaction")
+        | ("System.Data.Common.DbCommand", "set_Transaction") => Some(Ok(None)),
 
         // ---- SQLiteCommand ----
         ("System.Data.SQLite.SQLiteCommand", ".ctor") => {
@@ -496,6 +562,25 @@ fn exec_non_query(arg: Option<&Value>) -> Result<Option<Value>, String> {
         .iter()
         .map(|(k, v)| (k.as_str(), v as &dyn rusqlite::ToSql))
         .collect();
+    if sql.contains(';') {
+        let mut total = 0usize;
+        for stmt_sql in split_sql_statements(&sql) {
+            let trimmed = stmt_sql.trim();
+            if trimmed.is_empty() { continue; }
+            let used: Vec<(&str, &dyn rusqlite::ToSql)> = param_refs
+                .iter()
+                .copied()
+                .filter(|(k, _)| trimmed.contains(*k))
+                .collect();
+            let n = if used.is_empty() {
+                c.execute(trimmed, []).map_err(|e| format!("SQLite execute: {}", e))?
+            } else {
+                c.execute(trimmed, used.as_slice()).map_err(|e| format!("SQLite execute: {}", e))?
+            };
+            total += n;
+        }
+        return Ok(Some(Value::I4(total as i32)));
+    }
     let n = if param_refs.is_empty() {
         c.execute(&sql, []).map_err(|e| format!("SQLite execute: {}", e))?
     } else {
@@ -503,6 +588,35 @@ fn exec_non_query(arg: Option<&Value>) -> Result<Option<Value>, String> {
             .map_err(|e| format!("SQLite execute: {}", e))?
     };
     Ok(Some(Value::I4(n as i32)))
+}
+
+fn split_sql_statements(sql: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut in_single = false;
+    let bytes = sql.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\'' => {
+                if in_single && i + 1 < bytes.len() && bytes[i + 1] == b'\'' {
+                    i += 1;
+                } else {
+                    in_single = !in_single;
+                }
+            }
+            b';' if !in_single => {
+                out.push(&sql[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if start < sql.len() {
+        out.push(&sql[start..]);
+    }
+    out
 }
 
 fn exec_scalar(arg: Option<&Value>) -> Result<Option<Value>, String> {

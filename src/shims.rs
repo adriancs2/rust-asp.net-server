@@ -1629,7 +1629,8 @@ pub fn dispatch_external(
                 Ok(Some(Value::Null))
             }
         }
-        ("System.Web.HttpCookieCollection", "Add") => {
+        ("System.Web.HttpCookieCollection", "Add")
+        | ("System.Web.HttpCookieCollection", "Set") => {
             if let Some(Value::Obj(ck)) = args.get(1) {
                 if let ObjData::HttpCookie { ref name, ref value, ref path, http_only, secure, same_site, ref expires_ticks } = *ck.lock().unwrap() {
                     let mut c = HttpCookie::new(name.to_string(), value.to_string())
@@ -1706,6 +1707,23 @@ pub fn dispatch_external(
         }
 
         // HttpResponse -> rusthttp::ambient
+        ("System.Web.HttpRuntime", "get_UsingIntegratedPipeline") => {
+            Ok(Some(Value::Bool(true)))
+        }
+        ("System.Web.HttpApplication", "get_Context") => {
+            Ok(Some(Value::obj(ObjData::HttpContextMarker)))
+        }
+        ("System.Web.HttpApplication", "get_Server") => {
+            Ok(Some(Value::managed("System.Web.HttpServerUtility")))
+        }
+        ("System.Web.HttpServerUtility", "MapPath") => {
+            let p = args.get(1).map(|v| v.to_display_string()).unwrap_or_default();
+            Ok(Some(Value::str(crate::webforms::services::map_path(vm, &p))))
+        }
+        ("System.Web.HttpResponse", "Clear") | ("System.Web.HttpResponse", "ClearContent") => {
+            ambient::with(|ctx| ctx.response.clear());
+            Ok(None)
+        }
         ("System.Web.HttpResponse", "set_ContentType") => {
             let ct = args.get(1).map(|v| v.to_display_string()).unwrap_or_default();
             ambient::with(|ctx| ctx.response.content_type = ct);

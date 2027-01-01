@@ -118,7 +118,7 @@ HTTP Traffic (Port 8080)                  Web Admin UI (Port 9090)
 
 | Milestone | Date | Summary |
 |---|---|---|
-| **v1** | 23 Dec 2026 | Initial release: ECMA-335 CIL interpreter + x86-64 JIT, Pageless ASP.NET Web Forms (Hearth CMS & Hearth File Manager), basic `.aspx` proof of concept, and multi-site server manager ([initial commit](https://github.com/adriancs2/rust-asp.net-server/commit/21219f3)). |
+| **v1** | 23 Dec 2026 | Initial release: ECMA-335 CIL interpreter + x86-64 JIT, Pageless ASP.NET Web Forms ([`sample/pageless-asp.net-webforms`](sample/pageless-asp.net-webforms), Hearth CMS & Hearth File Manager), basic `.aspx` proof of concept, and multi-site server manager ([initial commit](https://github.com/adriancs2/rust-asp.net-server/commit/21219f3)). |
 | **v2** | 25 Dec 2026 | Full Classic ASP.NET Web Forms control set (31-page sample, 229/229 browser steps matching real ASP.NET) and dynamic on-demand loading of C# dependency DLLs from `bin/` ([Progress Report v2](docs/Progress-Report-v2-2026-12-25.md)). |
 | **v3** | 30 Dec 2026 | Real-world **DotNetNuke (DNN 10.4.1)** CMS running cross-platform on **Windows & Ubuntu Linux** (without .NET Framework, Windows, or IIS) against SQL Server, with login/logoff, PersonaBar, 48/48 admin writes, HTML editing, file management, 4.3x VM speedup, and 59% memory reduction down to ~304 MB ([Progress Report v3](docs/Progress-Report-v3-2026-12-30.md)). |
 
@@ -146,7 +146,7 @@ Full details: [Progress Report v2](docs/Progress-Report-v2-2026-12-25.md)
 ### v1 (23 December 2026): Initial release
 
 - ECMA-335 metadata reader, CIL interpreter and x86-64 JIT compiler.
-- Pageless ASP.NET applications: Hearth CMS and Hearth File Manager.
+- Pageless ASP.NET Web Forms applications: included demo suite ([`sample/pageless-asp.net-webforms`](sample/pageless-asp.net-webforms)), Hearth CMS, and Hearth File Manager.
 - Classic `.aspx` proof of concept with `TextBox`, `Button` and `Label`.
 - Multi-site manager with a web admin UI.
 
@@ -156,7 +156,7 @@ Recorded in the [initial commit](https://github.com/adriancs2/rust-asp.net-serve
 
 ## What Works Today
 
-- **Pageless ASP.NET Web Forms (.NET 4.8):** Full support for real production apps built with the [Pageless ASP.NET Web Forms Architecture](https://adriancs.com/complete-architecture-reference-for-pageless-asp-net-web-forms-in-md-markdown-format) (`Global.asax.cs` routing, `HttpContext.Current`, `Newtonsoft.Json`, `System.Data.SQLite`, `DataTable`, reflection, PBKDF2 auth, static assets). We have successfully run two open-source Pageless ASP.NET Web Forms applications:
+- **Pageless ASP.NET Web Forms (.NET 4.8):** Full support for real production apps built with the [Pageless ASP.NET Web Forms Architecture](https://adriancs.com/complete-architecture-reference-for-pageless-asp-net-web-forms-in-md-markdown-format) (`Global.asax.cs` routing, `HttpContext.Current`, `Newtonsoft.Json`, `System.Data.SQLite`, `DataTable`, reflection, PBKDF2 auth, static assets). Includes the self-contained [`sample/pageless-asp.net-webforms`](sample/pageless-asp.net-webforms) CMS demo suite, and we have successfully run two open-source Pageless ASP.NET Web Forms applications:
   - [Hearth CMS](https://github.com/ASP-NET-Web-Forms-Club/Hearth-CMS)
   - [Hearth File Manager](https://github.com/ASP-NET-Web-Forms-Club/Hearth-File-Manager)
 - **Classic `.aspx` Web Forms:** Runs [`sample/Full-Classic-ASP.NET-WebForms`](sample/Full-Classic-ASP.NET-WebForms), a 31-page admin site that uses the classic control set with compiled C# code-behind: nested master pages, `.ascx` user controls, custom server controls, templates, data binding, view state, control state, `GridView`, `DetailsView`, `FormView`, `ListView`, `DataGrid`, `Repeater`, `DataList`, data sources, validators, `Menu`, `TreeView`, `Wizard`, `Calendar`, the login controls with membership providers, `UpdatePanel`, and Web Parts in browse mode. See [Web Forms coverage](#web-forms-coverage).
